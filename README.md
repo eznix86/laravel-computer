@@ -56,6 +56,7 @@ $top = $computer->exec('sort -t, -k3 -nr sales.csv | head -5')->stdout;
 
 - PHP 8.4+
 - Laravel 13
+- Linux or macOS
 
 Some features need an extra package:
 
