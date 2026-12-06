@@ -15,7 +15,6 @@
       "enabled": false
     },
     {
-      "matchPackageNames": ["illuminate/**", "laravel/framework", "orchestra/testbench"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     }
