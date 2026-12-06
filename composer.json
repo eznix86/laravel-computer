@@ -1,0 +1,95 @@
+{
+    "name": "eznix86/laravel-computer",
+    "description": "Give AI agents a computer: one API for sandboxes, WebAssembly Linux, SSH servers, containers, cloud machines and pods.",
+    "keywords": [
+        "eznix86",
+        "laravel",
+        "laravel-computer",
+        "ai",
+        "agents",
+        "sandbox"
+    ],
+    "homepage": "https://github.com/eznix86/laravel-computer",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Bruno Bernard",
+            "email": "contact.brunobernard@gmail.com",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.4",
+        "illuminate/contracts": "^13.0",
+        "illuminate/filesystem": "^13.0",
+        "illuminate/http": "^13.0",
+        "illuminate/process": "^13.0",
+        "illuminate/support": "^13.0",
+        "shipfastlabs/bashbox": "^0.1",
+        "symfony/process": "^7.4||^8.0"
+    },
+    "require-dev": {
+        "driftingly/rector-laravel": "^2.7",
+        "eznix86/pest-plugin-testcontainers": "^3.0",
+        "guzzlehttp/guzzle": "^7.9",
+        "larastan/larastan": "^3.0",
+        "laravel/ai": "^1.5",
+        "laravel/pint": "^1.32",
+        "league/flysystem-aws-s3-v3": "^3.35",
+        "nunomaduro/collision": "^8.8",
+        "orchestra/testbench": "^11.0",
+        "pestphp/pest": "^5.0",
+        "pestphp/pest-plugin-arch": "^5.0",
+        "pestphp/pest-plugin-laravel": "^5.0",
+        "pestphp/pest-plugin-rector": "^5.0",
+        "phpseclib/phpseclib": "^3.0",
+        "phpstan/extension-installer": "^1.4",
+        "phpstan/phpstan-deprecation-rules": "^2.0",
+        "phpstan/phpstan-phpunit": "^2.0",
+        "rector/rector": "^2.9.3"
+    },
+    "suggest": {
+        "laravel/ai": "Required for Computer::tools() and ->tools().",
+        "phpseclib/phpseclib": "Required for the ssh driver and ssh hosts (^3.0)."
+    },
+    "autoload": {
+        "psr-4": {
+            "Eznix86\\Computer\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Eznix86\\Computer\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "post-autoload-dump": "@composer run prepare",
+        "prepare": "@php vendor/bin/testbench package:discover --ansi",
+        "analyse": "vendor/bin/phpstan analyse",
+        "test": "vendor/bin/pest",
+        "test-coverage": "vendor/bin/pest --coverage",
+        "lint": "vendor/bin/pint --parallel",
+        "lint:check": "vendor/bin/pint --parallel --test",
+        "refactor": "vendor/bin/rector",
+        "refactor:check": "vendor/bin/rector --dry-run"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true,
+            "phpstan/extension-installer": true
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Eznix86\\Computer\\ComputerServiceProvider"
+            ],
+            "aliases": {
+                "Computer": "Eznix86\\Computer\\Facades\\Computer"
+            }
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}
