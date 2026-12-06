@@ -31,7 +31,7 @@
     "require-dev": {
         "driftingly/rector-laravel": "^2.7",
         "eznix86/pest-plugin-testcontainers": "^3.0",
-        "guzzlehttp/guzzle": "^7.9",
+        "guzzlehttp/guzzle": "^8.6",
         "larastan/larastan": "^3.0",
         "laravel/ai": "^1.5",
         "laravel/pint": "^1.32",
