@@ -29,10 +29,10 @@ $top = $computer->exec('sort -t, -k3 -nr sales.csv | head -5')->stdout;
 | `ssh` | A server you already have | Working on an existing box |
 | `docker` | A container per name | Isolated workspaces on your own hosts |
 | `kubernetes` | A pod per name | Workspaces in your cluster |
-| `fly` | A Fly Machine per name | Persistent cloud workspaces |
+| [`fly`](https://fly.io) | A Fly Machine per name | Persistent cloud workspaces |
 | `digitalocean` | A DigitalOcean Droplet per name | Full VMs you pay for by the hour |
-| `daytona` | A Daytona sandbox per name | Fast cloud sandboxes from an image or snapshot |
-| `sprites` | A Sprite per name | Persistent cloud workspaces that sleep when idle |
+| [`daytona`](https://www.daytona.io) | A Daytona sandbox per name | Fast cloud sandboxes from an image or snapshot |
+| [`sprites`](https://sprites.dev) | A Sprite per name | Persistent cloud workspaces that sleep when idle |
 
 ## Contents
 
@@ -465,7 +465,7 @@ DAYTONA_TARGET=             # optional region
 
 ### Sprites
 
-One Sprite per name on sprites.dev, created on first use.
+One Sprite per name on [sprites.dev](https://sprites.dev), created on first use.
 
 ```env
 SPRITES_API_TOKEN=...
