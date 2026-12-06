@@ -87,7 +87,7 @@ composer require laravel/ai
 The default computer is `local`, a PHP sandbox that needs no setup. Set `COMPUTER` in `.env` to change the default:
 
 ```env
-COMPUTER=docker
+COMPUTER=daytona
 ```
 
 Check that each computer has what it needs:
