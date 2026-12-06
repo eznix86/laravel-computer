@@ -24,8 +24,8 @@ $top = $computer->exec('sort -t, -k3 -nr sales.csv | head -5')->stdout;
 
 | Driver | Runs on | Good for |
 | --- | --- | --- |
-| `bashbox` | Pure PHP, nothing to install | Scratch work, tests, a safe default |
-| `unkernel` | Real Linux in WebAssembly (Node 24+) | Isolated Linux on any machine |
+| [`bashbox`](https://github.com/shipfastlabs/bashbox) | Pure PHP, nothing to install | Scratch work, tests, a safe default |
+| [`unkernel`](https://github.com/pithings/unkernel) | Real Linux in WebAssembly (Node 24+) | Isolated Linux on any machine |
 | `ssh` | A server you already have | Working on an existing box |
 | `docker` | A container per name | Isolated workspaces on your own hosts |
 | `kubernetes` | A pod per name | Workspaces in your cluster |
@@ -340,7 +340,7 @@ There is no real wall clock, so `timeout` has no effect. Use `limits` to stop ru
 
 ### Unkernel
 
-Real Linux (Alpine or Debian) in WebAssembly, through the `unkernel` CLI. Needs Node.js 24+ on the host.
+Real Linux (Alpine or Debian) in WebAssembly, through the [`unkernel`](https://github.com/pithings/unkernel) CLI. Needs Node.js 24+ on the host.
 
 ```env
 UNKERNEL_BINARY="npx --yes unkernel@0.3.0-261202-b033dc7"
