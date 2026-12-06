@@ -15,7 +15,11 @@ Laravel Computer lets an agent run commands and read and write files in a real e
 ```php
 use Eznix86\Computer\Facades\Computer;
 
-Computer::on('docker', "team-{$team->id}")->exec('composer test');
+$computer = Computer::on('docker', "user-{$user->id}");
+
+$computer->write('sales.csv', $request->file('sales')->get());
+
+$top = $computer->exec('sort -t, -k3 -nr sales.csv | head -5')->stdout;
 ```
 
 | Driver | Runs on | Good for |
