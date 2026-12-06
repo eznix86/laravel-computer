@@ -15,7 +15,7 @@ Laravel Computer lets an agent run commands and read and write files in a real e
 ```php
 use Eznix86\Computer\Facades\Computer;
 
-$computer = Computer::on('docker', "user-{$user->id}");
+$computer = Computer::on('local', "user-{$user->id}");
 
 $computer->write('sales.csv', $request->file('sales')->get());
 
@@ -89,6 +89,14 @@ The default computer is `local`, a PHP sandbox that needs no setup. Set `COMPUTE
 ```env
 COMPUTER=docker
 ```
+
+Check that each computer has what it needs:
+
+```bash
+php artisan computer:doctor
+```
+
+See [Checking Your Setup](#checking-your-setup) for what each driver checks.
 
 ## Quick Start
 
