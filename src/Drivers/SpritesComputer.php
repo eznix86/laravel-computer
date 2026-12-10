@@ -48,7 +48,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
         try {
             $response = $this->api(15)->get('/v1/sprites');
         } catch (ConnectionException $connectionException) {
-            return [Check::fail('sprites api', "Could not reach the Sprites API: {$connectionException->getMessage()}")];
+            return [Check::fail('sprites api', $this->clean("Could not reach the Sprites API: {$connectionException->getMessage()}"))];
         }
 
         return [match (true) {
@@ -79,8 +79,12 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
             try {
                 $response = $this->api($timeout + 15)->post($this->spritePath('exec').'?'.$this->commandQuery($command, $base, $timeout));
-            } catch (ConnectionException) {
-                return new ProcessResult('', '', 124, true);
+            } catch (ConnectionException $connectionException) {
+                if ($this->isTimeout($connectionException)) {
+                    return new ProcessResult('', '', 124, true);
+                }
+
+                throw new ComputerUnavailable($this->clean("Sprites exec failed: {$connectionException->getMessage()}"), previous: $connectionException);
             }
 
             $this->ensureOk($response, 'exec');
@@ -196,7 +200,11 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $this->ensureReady();
 
-        $this->ensureOk($this->api()->delete($this->spritePath('fs/delete'), ['path' => $this->machinePath($path), 'recursive' => true]), 'delete');
+        $response = $this->api()->delete($this->spritePath('fs/delete'), ['path' => $this->machinePath($path), 'recursive' => true]);
+
+        if ($response->status() !== 404) {
+            $this->ensureOk($response, 'delete');
+        }
     }
 
     private function ensureReady(): void
@@ -305,10 +313,24 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
             ->timeout($timeout);
     }
 
+    private function isTimeout(ConnectionException $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return str_contains($message, 'curl error 28')
+            || str_contains($message, 'timed out')
+            || str_contains($message, 'timeout');
+    }
+
     private function ensureOk(Response $response, string $action): void
     {
         if ($response->failed()) {
-            throw new ComputerUnavailable("Sprites {$action} failed ({$response->status()}): ".$response->body());
+            throw new ComputerUnavailable("Sprites {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
         }
+    }
+
+    private function clean(string $message): string
+    {
+        return str_replace((string) $this->config['token'], '[redacted]', $this->redact($message));
     }
 }

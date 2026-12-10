@@ -43,7 +43,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         try {
             $response = $this->api(15)->get($this->appPath('machines'));
         } catch (ConnectionException $connectionException) {
-            return [Check::fail('fly api', "Could not reach the Fly API: {$connectionException->getMessage()}")];
+            return [Check::fail('fly api', $this->clean("Could not reach the Fly API: {$connectionException->getMessage()}"))];
         }
 
         return [match (true) {
@@ -80,8 +80,12 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
                 'timeout' => $timeout,
                 'stdin' => $input,
             ], fn (array|int|string|null $value): bool => $value !== null));
-        } catch (ConnectionException) {
-            return new ProcessResult('', '', 124, true);
+        } catch (ConnectionException $connectionException) {
+            if ($this->isTimeout($connectionException)) {
+                return new ProcessResult('', '', 124, true);
+            }
+
+            throw new ComputerUnavailable($this->clean("Fly exec failed: {$connectionException->getMessage()}"), previous: $connectionException);
         }
 
         if ($response->status() === 408) {
@@ -320,10 +324,24 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
             ->timeout($timeout);
     }
 
+    private function isTimeout(ConnectionException $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return str_contains($message, 'curl error 28')
+            || str_contains($message, 'timed out')
+            || str_contains($message, 'timeout');
+    }
+
     private function ensureOk(Response $response, string $action): void
     {
         if ($response->failed()) {
-            throw new ComputerUnavailable("Fly {$action} failed ({$response->status()}): ".$response->body());
+            throw new ComputerUnavailable("Fly {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
         }
+    }
+
+    private function clean(string $message): string
+    {
+        return str_replace((string) $this->config['token'], '[redacted]', $this->redact($message));
     }
 }

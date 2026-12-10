@@ -337,3 +337,69 @@ it('treats a droplet that is being created or active as running, and any other s
 
     expect(Computer::on('do', 'life')->status())->toBe($status);
 })->with([['new', Status::Running], ['active', Status::Running], ['off', Status::Stopped], ['archive', Status::Stopped]]);
+
+it('redacts the API token and secrets and truncates long HTTP error bodies', function (): void {
+    $this->do->failWith = 500;
+    $this->do->failBody = "boom {$this->config['token']} ghp_do_secret ".str_repeat('x', 800);
+
+    try {
+        Computer::on('do')->withSecrets(['TOKEN' => 'ghp_do_secret'])->exec('ls');
+    } catch (ComputerUnavailable $computerUnavailable) {
+        expect($computerUnavailable->getMessage())
+            ->toContain('DigitalOcean list droplets failed (500): boom [redacted] [redacted] ')
+            ->not->toContain($this->config['token'])
+            ->not->toContain('ghp_do_secret')
+            ->and(strlen($computerUnavailable->getMessage()))->toBeLessThan(600);
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.');
+});
+
+it('fails and discards the droplet when creating the root folder fails', function (): void {
+    $this->connector->host->handle(fn (array $command): ProcessResult => $command[0] === 'mkdir'
+        ? new ProcessResult('', 'Permission denied', 1)
+        : new ProcessResult('', '', 0));
+
+    expect(fn () => Computer::on('do', 'team-1')->exec('ls'))
+        ->toThrow(ComputerUnavailable::class, 'Could not create the root [/workspace] on droplet [computer-do-team-1].')
+        ->and($this->do->droplets)->toBe([]);
+});
+
+it('discards the newly created droplet when waiting for active times out', function (): void {
+    $this->do->pollsUntilActive = PHP_INT_MAX;
+
+    expect(fn () => Computer::on('do', 'slow')->exec('ls'))
+        ->toThrow(ComputerUnavailable::class, 'Droplet [computer-do-slow] did not reach [active] in time.')
+        ->and($this->do->droplets)->toBe([]);
+});
+
+it('preserves the original provision error when discarding a failed droplet also fails', function (): void {
+    $this->do->pollsUntilActive = PHP_INT_MAX;
+    $this->do->failDropletDelete = true;
+
+    Computer::on('do', 'slow')->exec('ls');
+})->throws(ComputerUnavailable::class, 'Droplet [computer-do-slow] did not reach [active] in time.');
+
+it('discards the newly created droplet when SSH never accepts connections', function (): void {
+    $this->connector->host->handle(function (): ProcessResult {
+        throw new ComputerUnavailable('Connection refused');
+    });
+
+    expect(fn () => Computer::on('do', 'unreachable')->exec('ls'))
+        ->toThrow(ComputerUnavailable::class, 'Droplet [computer-do-unreachable] did not accept SSH:')
+        ->and($this->do->droplets)->toBe([]);
+});
+
+it('leaves an SSH key added by another computer config when destroying its own droplets', function (): void {
+    config()->set('computer.computers.do-other', $this->config);
+
+    Computer::on('do', 'a')->start();
+    $other = Computer::on('do-other', 'b');
+    $other->start();
+
+    $other->destroy();
+
+    expect($this->do->keys)->toHaveCount(1);
+});

@@ -82,7 +82,7 @@ return [
             'timeout' => 120,
         ],
 
-        // An existing machine you can SSH into. Commands are jailed to root.
+        // An existing machine you can SSH into. File operations are jailed to root; shell commands start in root.
         'server' => [
             'driver' => 'ssh',
             'host' => env('COMPUTER_SSH_HOST'),
@@ -105,6 +105,7 @@ return [
             'network' => 'none',      // none | bridge | a network name
             'memory' => '1g',
             'cpus' => 1,
+            'pids_limit' => 256,
             'idle_stop' => null,      // seconds without activity before stop(), null to keep it running
             'timeout' => 60,
         ],
@@ -182,6 +183,7 @@ return [
             'resources' => [
                 'limits' => ['cpu' => '1', 'memory' => '1Gi'],
             ],
+            'empty_dir_size' => '1Gi',
             'root' => '/workspace',
             'timeout' => 60,
         ],

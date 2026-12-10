@@ -80,4 +80,9 @@ class LocalHost implements Host
     {
         return realpath($path) ?: null;
     }
+
+    public function isLink(string $path): bool
+    {
+        return is_link($path);
+    }
 }

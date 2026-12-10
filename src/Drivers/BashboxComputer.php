@@ -26,6 +26,13 @@ class BashboxComputer extends Driver implements Disposable
 {
     private ?Bash $bash = null;
 
+    protected function prepareClone(): void
+    {
+        if ($this->mode() !== 'read-write') {
+            $this->bash();
+        }
+    }
+
     protected function run(string $command, ExecOptions $options): ExecResult
     {
         $started = microtime(true);

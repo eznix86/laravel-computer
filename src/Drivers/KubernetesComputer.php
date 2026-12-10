@@ -37,6 +37,10 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
      */
     public function manifest(): array
     {
+        $sizeLimit = array_key_exists('empty_dir_size', $this->config)
+            ? $this->config['empty_dir_size']
+            : ($this->config['disk'] ?? '1Gi');
+
         $spec = [
             'restartPolicy' => 'Always',
             'automountServiceAccountToken' => false,
@@ -46,9 +50,16 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
                 'command' => ['sleep', 'infinity'],
                 'workingDir' => $this->root(),
                 'resources' => $this->config['resources'] ?? null,
+                'securityContext' => $this->config['security_context'] ?? [
+                    'allowPrivilegeEscalation' => false,
+                    'capabilities' => ['drop' => ['ALL']],
+                ],
                 'volumeMounts' => [['name' => 'workspace', 'mountPath' => $this->root()]],
             ])],
-            'volumes' => [['name' => 'workspace', 'emptyDir' => new stdClass]],
+            'volumes' => [[
+                'name' => 'workspace',
+                'emptyDir' => filled($sizeLimit) ? ['sizeLimit' => (string) $sizeLimit] : new stdClass,
+            ]],
         ];
 
         if (filled($this->config['runtime_class'] ?? null)) {
@@ -92,18 +103,40 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
 
     protected function currentStatus(): Status
     {
-        $result = $this->host->run([...$this->kubectl(), 'get', 'pod', $this->pod(), '-o', 'jsonpath={.status.phase}']);
-
-        return match (true) {
-            ! $result->successful() => Status::Missing,
-            trim($result->stdout) === 'Running' => Status::Running,
+        return match ($this->podPhase()) {
+            null => Status::Missing,
+            'Running' => Status::Running,
             default => Status::Stopped,
         };
     }
 
     protected function resume(): void
     {
+        if (in_array($this->podPhase(), ['Failed', 'Succeeded'], true)) {
+            $this->remove();
+            $this->provision();
+
+            return;
+        }
+
         $this->waitUntilReady();
+    }
+
+    private function podPhase(): ?string
+    {
+        $result = $this->host->run([...$this->kubectl(), 'get', 'pod', $this->pod(), '-o', 'jsonpath={.status.phase}']);
+
+        if (! $result->successful()) {
+            $stderr = trim($result->stderr);
+
+            if (stripos($stderr, 'NotFound') !== false || stripos($stderr, 'not found') !== false) {
+                return null;
+            }
+
+            throw new ComputerUnavailable("kubectl get failed for pod [{$this->pod()}]: ".($stderr !== '' ? $stderr : 'no error output'));
+        }
+
+        return trim($result->stdout);
     }
 
     protected function remove(): void

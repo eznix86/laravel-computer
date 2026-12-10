@@ -30,4 +30,6 @@ interface Host
     public function makeDirectory(string $path): void;
 
     public function realpath(string $path): ?string;
+
+    public function isLink(string $path): bool;
 }

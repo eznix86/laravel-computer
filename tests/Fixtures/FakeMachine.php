@@ -122,7 +122,7 @@ class FakeMachine
 
         ksort($lines);
 
-        return new ProcessResult(implode("\n", $lines).($lines === [] ? '' : "\n"), '', 0);
+        return new ProcessResult(implode("\0", $lines).($lines === [] ? '' : "\0"), '', 0);
     }
 
     private function exists(string $path): bool

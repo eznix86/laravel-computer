@@ -17,7 +17,11 @@ class FakeFlyApi
 
     public bool $execConnectionDrops = false;
 
+    public ?string $execConnectionError = null;
+
     public ?int $failWith = null;
+
+    public ?string $failBody = null;
 
     /** @var list<string> */
     public array $calls = [];
@@ -57,7 +61,7 @@ class FakeFlyApi
     public function handle(Request $request): mixed
     {
         if ($this->failWith !== null) {
-            return Http::response(['error' => 'failed'], $this->failWith);
+            return Http::response($this->failBody ?? ['error' => 'failed'], $this->failWith);
         }
 
         $path = (string) parse_url($request->url(), PHP_URL_PATH);
@@ -158,6 +162,10 @@ class FakeFlyApi
 
         if ($this->execTimesOut) {
             return Http::response(['error' => 'deadline_exceeded: Post "http://unix/v1/exec": net/http: request canceled (Client.Timeout exceeded while awaiting headers)'], 408);
+        }
+
+        if ($this->execConnectionError !== null) {
+            return Http::failedConnection($this->execConnectionError);
         }
 
         if ($this->execConnectionDrops) {

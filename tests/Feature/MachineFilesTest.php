@@ -2,6 +2,8 @@
 
 use Eznix86\Computer\Contracts\Computer as ComputerContract;
 use Eznix86\Computer\Data\FileEntry;
+use Eznix86\Computer\Data\ProcessResult;
+use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Drivers\MachineDriver;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\InvalidPath;
@@ -13,6 +15,7 @@ use Eznix86\Computer\Tests\Fixtures\FakeHost;
 use Eznix86\Computer\Tests\Fixtures\FakeKubectl;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Process\Process;
 
 dataset('machines', [
     'docker' => function () {
@@ -111,3 +114,101 @@ it('moves a file larger than the exec limits of Fly in parts, and leaves no part
     expect($computer->read('inbox/video.mp4'))->toBe($video)
         ->and(array_map(fn (FileEntry $entry): string => $entry->path, $computer->list('inbox')))->toBe(['inbox/video.mp4']);
 })->with('machines');
+
+it('throws when a chunked read returns fewer bytes than expected', function (): void {
+    $host = new FakeHost(new FakeDocker);
+    Computer::extendHost('fake', fn (): FakeHost => $host);
+
+    $computer = new class(ComputerConfigFactory::new()->docker()->make(['host' => ['type' => 'fake']]), 'chunked', 'test') extends MachineDriver
+    {
+        protected function chunkBytes(): int
+        {
+            return 4;
+        }
+
+        protected function execute(array $command, ?string $input, int $timeout): ProcessResult
+        {
+            if ($command[0] === 'sh' && $command[2] === MachineDriver::SIZE_SCRIPT) {
+                return new ProcessResult("10\n", '', 0);
+            }
+
+            if ($command[0] === 'sh' && $command[2] === MachineDriver::CHUNK_SCRIPT) {
+                return new ProcessResult(base64_encode('ab'), '', 0);
+            }
+
+            return new ProcessResult('', '', 0);
+        }
+
+        protected function provision(): void {}
+
+        protected function currentStatus(): Status
+        {
+            return Status::Running;
+        }
+
+        protected function resume(): void {}
+
+        protected function remove(): void {}
+    };
+
+    expect(fn (): string => $computer->read('truncated.bin'))
+        ->toThrow(ComputerException::class, 'Could not read [truncated.bin]: expected 10 bytes, got 6.');
+});
+
+it('includes stderr when readFile fails for a reason other than a missing file', function (): void {
+    $docker = new FakeDocker;
+    $host = new FakeHost(function (array $argv, ?string $input, int $timeout, FakeHost $host) use ($docker): ProcessResult {
+        if (in_array('base64', $argv, true)) {
+            return new ProcessResult('', "base64: /workspace/secret.txt: Permission denied\n", 1);
+        }
+
+        return ($docker)($argv, $input, $timeout, $host);
+    });
+    Computer::extendHost('fake', fn (): FakeHost => $host);
+
+    $computer = Computer::build(ComputerConfigFactory::new()->docker()->make(['host' => ['type' => 'fake']]), 'files');
+
+    expect(fn (): string => $computer->read('secret.txt'))
+        ->toThrow(ComputerException::class, 'Could not read [secret.txt]: base64: /workspace/secret.txt: Permission denied');
+});
+
+it('throws when deletePath fails with a non-zero exit code', function (): void {
+    $docker = new FakeDocker;
+    $host = new FakeHost(function (array $argv, ?string $input, int $timeout, FakeHost $host) use ($docker): ProcessResult {
+        if (in_array('rm', $argv, true)) {
+            return new ProcessResult('', "rm: cannot remove '/workspace/locked': Permission denied\n", 1);
+        }
+
+        return ($docker)($argv, $input, $timeout, $host);
+    });
+    Computer::extendHost('fake', fn (): FakeHost => $host);
+
+    $computer = Computer::build(ComputerConfigFactory::new()->docker()->make(['host' => ['type' => 'fake']]), 'files');
+
+    expect(fn () => $computer->delete('locked'))
+        ->toThrow(ComputerException::class, "Could not delete [locked]: rm: cannot remove '/workspace/locked': Permission denied (exit code 1).");
+});
+
+it('lists filenames containing newlines and dangling symlinks cleanly', function (): void {
+    $docker = new FakeDocker;
+    Computer::extendHost('fake', fn (): FakeHost => new FakeHost($docker));
+
+    $computer = Computer::build(ComputerConfigFactory::new()->docker()->make(['host' => ['type' => 'fake']]), 'files');
+    $computer->write("line1\nline2.txt", 'abc');
+
+    expect(array_map(fn (FileEntry $e): array => [$e->path, $e->type, $e->size], $computer->list()))
+        ->toBe([["line1\nline2.txt", 'file', 3]]);
+
+    $dir = $this->scratch.'/list-script-'.bin2hex(random_bytes(4));
+    mkdir($dir, 0755, true);
+    file_put_contents("{$dir}/line1\nline2.txt", 'abc');
+    symlink("{$dir}/does-not-exist", "{$dir}/dangling");
+
+    $process = new Process(['sh', '-c', MachineDriver::LIST_SCRIPT, 'sh', $dir]);
+    $process->run();
+
+    expect($process->isSuccessful())->toBeTrue()
+        ->and($process->getErrorOutput())->toBeEmpty()
+        ->and(array_values(array_filter(explode("\0", $process->getOutput()), fn (string $r): bool => $r !== '')))
+        ->toBe(["f\t0\tdangling", "f\t3\tline1\nline2.txt"]);
+});

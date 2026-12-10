@@ -112,6 +112,11 @@ class FakeHost implements Host
         return isset($this->files[$resolved]) || isset($this->directories[$resolved]) ? $resolved : null;
     }
 
+    public function isLink(string $path): bool
+    {
+        return isset($this->links[$path]);
+    }
+
     public function symlink(string $link, string $target): void
     {
         $this->links[$link] = $target;

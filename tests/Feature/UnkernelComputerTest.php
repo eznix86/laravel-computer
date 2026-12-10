@@ -68,7 +68,7 @@ it('writes the command verbatim into a script with per-call env', function (): v
     expect($this->unkernel->boots[0]['command'])->toBe('echo "{$HOME}" \'q\'')
         ->and($script)->toStartWith("cd '/workspace' 2> /workspace/.computer/err")
         ->and($script)->toContain("export API_KEY='it'\\''s'")
-        ->and($script)->toContain('echo $? > /workspace/.computer/code');
+        ->and($script)->toContain('trap \'__c=$?; echo "$__c" > /workspace/.computer/code;');
 });
 
 it('rejects unsafe environment variable names', function (): void {
@@ -146,6 +146,20 @@ it('refuses symlinks that point outside the workspace', function (): void {
     $computer->read('passwd');
 })->throws(InvalidPath::class);
 
+it('refuses dangling symlinks at the leaf or in an intermediate directory', function (): void {
+    $computer = Computer::on('sandbox', 'demo');
+    $computer->write('ok.txt', 'ok');
+
+    $this->host->symlink('/srv/computers/demo/dangling', '/etc/cron.d/evil');
+    $this->host->symlink('/srv/computers/demo/dangling-dir', '/etc/nonexistent');
+
+    expect(fn () => $computer->write('dangling', 'evil'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->read('dangling'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->write('dangling-dir/file.txt', 'evil'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->exists('dangling-dir/file.txt'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->delete('dangling'))->toThrow(InvalidPath::class);
+});
+
 it('maps lifecycle onto the disk image', function (): void {
     $computer = Computer::on('sandbox', 'demo');
 
@@ -187,3 +201,39 @@ it('deletes the script with its env from the host once the run ends, even when t
     expect(fn () => $computer->exec('echo $TOKEN', new ExecOptions(env: ['TOKEN' => 'ghp_secret_value'])))->toThrow(ComputerUnavailable::class)
         ->and($this->host->exists('/srv/computers/demo/.computer/run.sh'))->toBeFalse();
 });
+
+it('records exit code and cwd even when the command calls exit or contains an unmatched brace', function (string $command, int $expectedCode, string $expectedCwd, string $expectedStdout, bool $expectStderr): void {
+    $computer = Computer::on('sandbox', 'demo');
+    $computer->exec($command);
+
+    $guest = $this->scratch.'/unkernel-guest-'.bin2hex(random_bytes(4));
+    mkdir("{$guest}/.computer", 0755, true);
+    mkdir("{$guest}/sub", 0755, true);
+
+    $script = str_replace(UnkernelComputer::GUEST_ROOT, $guest, $this->unkernel->boots[0]['script']);
+    $scriptPath = "{$guest}/.computer/run.sh";
+    file_put_contents($scriptPath, $script);
+
+    exec('sh '.escapeshellarg($scriptPath).' 2>/dev/null');
+
+    expect(file_exists("{$guest}/.computer/code"))->toBeTrue()
+        ->and(file_exists("{$guest}/.computer/cwd"))->toBeTrue()
+        ->and(trim((string) file_get_contents("{$guest}/.computer/cwd")))->toBe($expectedCwd)
+        ->and((string) file_get_contents("{$guest}/.computer/out"))->toBe($expectedStdout);
+
+    $actualCode = (int) trim((string) file_get_contents("{$guest}/.computer/code"));
+
+    if ($expectedCode === -1) {
+        expect($actualCode)->not->toBe(0);
+    } else {
+        expect($actualCode)->toBe($expectedCode);
+    }
+
+    if ($expectStderr) {
+        expect(trim((string) file_get_contents("{$guest}/.computer/err")))->not->toBeEmpty();
+    }
+})->with([
+    'exit 0' => ['echo ok; exit 0', 0, '.', "ok\n", false],
+    'exit 1 after cd' => ['cd sub; echo done; exit 7', 7, 'sub', "done\n", false],
+    'unmatched brace' => ['}', -1, '.', '', true],
+]);

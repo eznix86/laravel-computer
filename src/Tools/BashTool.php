@@ -26,13 +26,23 @@ class BashTool extends ComputerTool
         return [
             'command' => $schema->string()->description('The shell command to run.')->required(),
             'cwd' => $schema->string()->description('Working directory for this command.'),
+            'timeout' => $schema->integer()->min(1)->max(300)->description('Timeout in seconds (1 to 300).'),
         ];
     }
 
     protected function perform(Computer $computer, Request $request): string
     {
         $cwd = $request->string('cwd')->toString();
-        $result = $computer->exec((string) $request->string('command'), new ExecOptions(cwd: $cwd === '' ? null : $cwd));
+        $timeout = $request->filled('timeout')
+            ? (int) $request->clamp('timeout', 1, 300, 60)
+            : null;
+        $result = $computer->exec(
+            (string) $request->string('command'),
+            new ExecOptions(
+                cwd: $cwd === '' ? null : $cwd,
+                timeout: $timeout,
+            ),
+        );
 
         $lines = ["exit_code: {$result->exitCode}"];
 

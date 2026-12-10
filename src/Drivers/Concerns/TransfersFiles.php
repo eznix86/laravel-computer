@@ -118,26 +118,34 @@ trait TransfersFiles
     {
         ['url' => $url, 'headers' => $headers] = Storage::disk($disk)->temporaryUploadUrl($target, now()->addMinutes(self::TRANSFER_URL_MINUTES));
 
-        $headerArguments = array_map(
-            fn (string $name, array|string $value): string => '-H '.Shell::quote("{$name}: ".implode(', ', (array) $value)),
-            array_keys($headers),
-            $headers,
-        );
+        $headerArguments = [];
+        $headerSecrets = [];
+        $index = 0;
+
+        foreach ($headers as $name => $value) {
+            $envName = "COMPUTER_TRANSFER_HEADER_{$index}";
+            $headerSecrets[$envName] = "{$name}: ".implode(', ', (array) $value);
+            $headerArguments[] = "-H \"\${$envName}\"";
+            $index++;
+        }
 
         $sent = $this->transferThroughUrl($url, "upload [{$path}] to disk [{$disk}]", implode('; ', [
             'command -v curl > /dev/null 2>&1 || { echo "curl is needed in the computer to upload through a URL." >&2; exit 127; }',
             'wc -c < '.Shell::quote($path).' | tr -d " " || exit 1',
             implode(' ', ['curl -fsS --retry 2 -o /dev/null -X PUT -T', Shell::quote($path), ...$headerArguments, '"$COMPUTER_TRANSFER_URL"']),
-        ]));
+        ]), $headerSecrets);
 
         $stored = $this->diskSize($disk, $target);
 
         throw_unless($stored === (int) trim($sent), ComputerException::class, "Could not upload [{$path}] to disk [{$disk}]: sent ".trim($sent).' bytes, but the disk has '.($stored ?? 'no file').'.');
     }
 
-    private function transferThroughUrl(string $url, string $action, string $command): string
+    /**
+     * @param  array<string, string>  $secrets
+     */
+    private function transferThroughUrl(string $url, string $action, string $command, array $secrets = []): string
     {
-        $computer = $this->withSecrets(['COMPUTER_TRANSFER_URL' => $url]);
+        $computer = $this->withSecrets(['COMPUTER_TRANSFER_URL' => $url, ...$secrets]);
         $result = $computer->exec($command, new ExecOptions(timeout: self::TRANSFER_TIMEOUT));
 
         throw_unless($result->successful(), ComputerException::class, "Could not {$action}: ".$computer->redact(trim($result->stderr ?: $result->stdout)));

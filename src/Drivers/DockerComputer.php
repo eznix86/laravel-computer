@@ -47,6 +47,15 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function provision(): void
     {
+        $pidsLimit = array_key_exists('pids_limit', $this->config) ? $this->config['pids_limit'] : 256;
+        $noNewPrivileges = (bool) ($this->config['no_new_privileges'] ?? true);
+        $capDrop = array_key_exists('cap_drop', $this->config) ? $this->config['cap_drop'] : ['ALL'];
+        $capDropArgs = [];
+
+        foreach (is_array($capDrop) ? $capDrop : (is_string($capDrop) && $capDrop !== '' ? [$capDrop] : []) as $cap) {
+            $capDropArgs[] = "--cap-drop={$cap}";
+        }
+
         $this->docker([
             'run', '-d',
             '--name', $this->container(),
@@ -54,6 +63,9 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
             '--network', (string) ($this->config['network'] ?? 'none'),
             '--memory', (string) ($this->config['memory'] ?? '1g'),
             '--cpus', (string) ($this->config['cpus'] ?? 1),
+            ...($pidsLimit !== null ? ['--pids-limit', (string) $pidsLimit] : []),
+            ...($noNewPrivileges ? ['--security-opt=no-new-privileges'] : []),
+            ...$capDropArgs,
             '-w', $this->root(),
             (string) ($this->config['image'] ?? 'ubuntu:26.04'),
             'sleep', 'infinity',
@@ -62,18 +74,34 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function currentStatus(): Status
     {
-        $result = $this->host->run([$this->binary(), 'inspect', '-f', '{{.State.Status}}', $this->container()]);
-
-        return match (true) {
-            ! $result->successful() => Status::Missing,
-            trim($result->stdout) === 'running' => Status::Running,
+        return match ($this->inspectState()) {
+            null => Status::Missing,
+            'running' => Status::Running,
+            'paused' => Status::Suspended,
             default => Status::Stopped,
         };
     }
 
     protected function resume(): void
     {
-        $this->docker(['start', $this->container()]);
+        $this->docker([$this->inspectState() === 'paused' ? 'unpause' : 'start', $this->container()]);
+    }
+
+    private function inspectState(): ?string
+    {
+        $result = $this->host->run([$this->binary(), 'inspect', '-f', '{{.State.Status}}', $this->container()]);
+
+        if (! $result->successful()) {
+            $stderr = trim($result->stderr);
+
+            if (stripos($stderr, 'no such object') !== false || stripos($stderr, 'no such container') !== false) {
+                return null;
+            }
+
+            throw new ComputerUnavailable("docker inspect failed for [{$this->container()}]: ".($stderr !== '' ? $stderr : 'no error output'));
+        }
+
+        return trim($result->stdout);
     }
 
     protected function halt(): void

@@ -17,7 +17,7 @@ abstract class MachineDriver extends Driver implements Disposable
 {
     public const string WRITE_SCRIPT = 'mkdir -p "$(dirname "$1")" && head -c "$2" | base64 -d > "$1" && [ "$(wc -c < "$1" | tr -d " ")" = "$3" ]';
 
-    public const string LIST_SCRIPT = '[ -d "$1" ] || exit 2; for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$f" ] || [ -L "$f" ] || continue; n=${f##*/}; if [ -d "$f" ]; then printf "d\t0\t%s\n" "$n"; else printf "f\t%s\t%s\n" "$(wc -c < "$f" | tr -d " ")" "$n"; fi; done';
+    public const string LIST_SCRIPT = '[ -d "$1" ] || exit 2; for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$f" ] || [ -L "$f" ] || continue; n=${f##*/}; if [ -d "$f" ]; then printf "d\t0\t%s\0" "$n"; elif [ -f "$f" ]; then printf "f\t%s\t%s\0" "$(wc -c < "$f" 2>/dev/null | tr -d " ")" "$n"; else printf "f\t0\t%s\0" "$n"; fi; done';
 
     public const string APPEND_SCRIPT = 'mkdir -p "$(dirname "$1")" && head -c "$2" | base64 -d >> "$1"';
 
@@ -65,7 +65,13 @@ abstract class MachineDriver extends Driver implements Disposable
 
         $result = $this->inMachine(['base64', $this->machinePath($path)]);
 
-        throw_unless($result->successful(), ComputerException::class, "File [{$path}] does not exist.");
+        if (! $result->successful()) {
+            $stderr = trim($result->stderr);
+
+            throw_if($stderr === '' || stripos($stderr, 'no such file') !== false, ComputerException::class, "File [{$path}] does not exist.");
+
+            throw new ComputerException("Could not read [{$path}]: {$stderr}");
+        }
 
         return base64_decode($result->stdout);
     }
@@ -122,15 +128,22 @@ abstract class MachineDriver extends Driver implements Disposable
 
         throw_unless($size->successful(), ComputerException::class, "File [{$path}] does not exist.");
 
+        $expected = (int) trim($size->stdout);
         $contents = '';
 
-        for ($offset = 0; $offset < (int) trim($size->stdout); $offset += $chunk) {
+        for ($offset = 0; $offset < $expected; $offset += $chunk) {
             $result = $this->inMachine(['sh', '-c', self::CHUNK_SCRIPT, 'sh', $this->machinePath($path), (string) ($offset + 1), (string) $chunk]);
 
             throw_unless($result->successful(), ComputerException::class, "Could not read [{$path}]: ".trim($result->stderr));
 
             $contents .= base64_decode($result->stdout);
         }
+
+        throw_if(
+            strlen($contents) !== $expected,
+            ComputerException::class,
+            "Could not read [{$path}]: expected {$expected} bytes, got ".strlen($contents).'.',
+        );
 
         return $contents;
     }
@@ -143,8 +156,8 @@ abstract class MachineDriver extends Driver implements Disposable
 
         $entries = [];
 
-        foreach (array_filter(explode("\n", $result->stdout)) as $line) {
-            [$type, $size, $name] = explode("\t", $line, 3);
+        foreach (array_filter(explode("\0", $result->stdout), fn (string $record): bool => $record !== '') as $record) {
+            [$type, $size, $name] = explode("\t", $record, 3);
             $relative = $this->joinPath($path, $name);
             $entries[] = $type === 'd'
                 ? new FileEntry($relative, FileEntry::DIRECTORY)
@@ -161,7 +174,13 @@ abstract class MachineDriver extends Driver implements Disposable
 
     protected function deletePath(string $path): void
     {
-        $this->inMachine(['rm', '-rf', '--', $this->machinePath($path)]);
+        $result = $this->inMachine(['rm', '-rf', '--', $this->machinePath($path)]);
+
+        if (! $result->successful()) {
+            $detail = trim($result->stderr);
+
+            throw new ComputerException("Could not delete [{$path}]: ".($detail !== '' ? $detail : 'no error output')." (exit code {$result->exitCode}).");
+        }
     }
 
     public function status(): Status

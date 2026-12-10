@@ -19,6 +19,7 @@ final class ComputerTools
         'read_file' => ReadFileTool::class,
         'write_file' => WriteFileTool::class,
         'list_files' => ListFilesTool::class,
+        'delete_file' => DeleteFileTool::class,
     ];
 
     /**
@@ -71,7 +72,7 @@ final class ComputerTools
 
         $maxOutput = (int) config('computer.tools.max_output', 20_000);
 
-        return array_map(function (string $tool) use ($computers, $as, $description, $multiple, $maxOutput): BashTool|ReadFileTool|WriteFileTool|ListFilesTool {
+        return array_map(function (string $tool) use ($computers, $as, $description, $multiple, $maxOutput): ComputerTool {
             $class = self::TOOLS[$tool] ?? throw new ComputerException("Tool [{$tool}] does not exist.");
 
             return new $class($computers, $multiple, $as, $description, $maxOutput);

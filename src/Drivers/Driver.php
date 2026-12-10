@@ -65,67 +65,64 @@ abstract class Driver implements Computer
 
     public function exec(string $command, ?ExecOptions $options = null): ExecResult
     {
-        try {
-            return $this->dispatchExec(
-                $command,
-                $this->withInstanceEnv($options ?? new ExecOptions),
-                fn (string $command, ExecOptions $options): ExecResult => $this->run($command, $this->withSecretEnv($options)),
-            );
-        } finally {
-            $this->markUsed();
-        }
+        $result = $this->dispatchExec(
+            $command,
+            $this->withInstanceEnv($options ?? new ExecOptions),
+            fn (string $command, ExecOptions $options): ExecResult => $this->redactResult(
+                $this->run($command, $this->withSecretEnv($options)),
+            ),
+        );
+
+        $this->markUsed();
+
+        return $result;
     }
 
     public function read(string $path): string
     {
-        try {
-            return $this->readFile($this->filePath($path));
-        } finally {
-            $this->markUsed();
-        }
+        $contents = $this->readFile($this->filePath($path));
+
+        $this->markUsed();
+
+        return $contents;
     }
 
     public function write(string $path, string $contents): void
     {
         $relative = $this->filePath($path);
 
-        try {
-            $this->writeFile($relative, $contents);
-        } finally {
-            $this->markUsed();
-        }
+        $this->writeFile($relative, $contents);
 
+        $this->markUsed();
         $this->dispatchWritten($relative, strlen($contents));
     }
 
     public function list(string $path = '.'): array
     {
-        try {
-            return array_values(array_filter(
-                $this->listDirectory(PathGuard::relative($this->fromCommandRoot($path), $this->reserved())),
-                fn (FileEntry $entry): bool => ! in_array(explode('/', $entry->path)[0], $this->reserved(), true),
-            ));
-        } finally {
-            $this->markUsed();
-        }
+        $entries = array_values(array_filter(
+            $this->listDirectory(PathGuard::relative($this->fromCommandRoot($path), $this->reserved())),
+            fn (FileEntry $entry): bool => ! in_array(explode('/', $entry->path)[0], $this->reserved(), true),
+        ));
+
+        $this->markUsed();
+
+        return $entries;
     }
 
     public function exists(string $path): bool
     {
-        try {
-            return $this->pathExists(PathGuard::relative($this->fromCommandRoot($path), $this->reserved()));
-        } finally {
-            $this->markUsed();
-        }
+        $exists = $this->pathExists(PathGuard::relative($this->fromCommandRoot($path), $this->reserved()));
+
+        $this->markUsed();
+
+        return $exists;
     }
 
     public function delete(string $path): void
     {
-        try {
-            $this->deletePath($this->filePath($path));
-        } finally {
-            $this->markUsed();
-        }
+        $this->deletePath($this->filePath($path));
+
+        $this->markUsed();
     }
 
     public function tools(?string $as = null, ?string $description = null, ?array $only = null): array
@@ -192,7 +189,7 @@ abstract class Driver implements Computer
     {
         $idleStop = $this->config['idle_stop'] ?? null;
 
-        return $this->key !== null && is_int($idleStop) && $this instanceof HasLifecycle ? $idleStop : null;
+        return $this->key !== null && is_int($idleStop) && $idleStop > 0 && $this instanceof HasLifecycle ? $idleStop : null;
     }
 
     protected function instance(): string

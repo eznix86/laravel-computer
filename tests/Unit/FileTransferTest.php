@@ -79,14 +79,21 @@ it('uploads a computer file to a disk through a temporary upload URL with its si
     $fake = Computer::fake()->expect('/curl -fsS/', stdout: "12\n");
     Storage::fake('s3')->buildTemporaryUploadUrlsUsing(fn (string $path): array => [
         'url' => "https://files.test/{$path}?signature=s3cr3t-signature",
-        'headers' => ['Host' => ['files.test'], 'x-amz-acl' => 'private'],
+        'headers' => ['Host' => ['files.test'], 'x-amz-security-token' => 'secret-header-token'],
     ]);
     Storage::disk('s3')->put('exports/site.zip', str_repeat('z', 12));
+    Event::fake([CommandExecuting::class]);
 
     expect(Computer::on('sandbox', 'files')->copyToDisk('out/site.zip', 's3', 'exports/site.zip', viaUrl: true))->toBe('exports/site.zip');
 
-    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => str_contains($command, "curl -fsS --retry 2 -o /dev/null -X PUT -T 'out/site.zip' -H 'Host: files.test' -H 'x-amz-acl: private' \"\$COMPUTER_TRANSFER_URL\"")
-        && $options->env['COMPUTER_TRANSFER_URL'] === 'https://files.test/exports/site.zip?signature=s3cr3t-signature');
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => str_contains($command, "curl -fsS --retry 2 -o /dev/null -X PUT -T 'out/site.zip' -H \"\$COMPUTER_TRANSFER_HEADER_0\" -H \"\$COMPUTER_TRANSFER_HEADER_1\" \"\$COMPUTER_TRANSFER_URL\"")
+        && ! str_contains($command, 'secret-header-token')
+        && $options->env['COMPUTER_TRANSFER_URL'] === 'https://files.test/exports/site.zip?signature=s3cr3t-signature'
+        && $options->env['COMPUTER_TRANSFER_HEADER_0'] === 'Host: files.test'
+        && $options->env['COMPUTER_TRANSFER_HEADER_1'] === 'x-amz-security-token: secret-header-token');
+    Event::assertDispatched(fn (CommandExecuting $event): bool => ! str_contains(serialize($event->options), 'secret-header-token')
+        && ! str_contains($event->command, 'secret-header-token')
+        && ! str_contains($event->command, 's3cr3t-signature'));
 });
 
 it('fails with the computer error and keeps the temporary URL out of it', function (): void {

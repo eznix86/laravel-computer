@@ -29,6 +29,8 @@ trait JailsHostPaths
                 return $full;
             }
 
+            throw_if($this->host()->isLink($candidate), InvalidPath::class, "Path [{$relative}] is outside the computer's root.");
+
             if ($candidate === $workspace || dirname($candidate) === $candidate) {
                 return $full;
             }

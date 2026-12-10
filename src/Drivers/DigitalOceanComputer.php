@@ -96,9 +96,19 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
 
         $this->ensureOk($response, 'create droplet');
         $this->dropletId = (int) $response->json('droplet.id');
-        $this->waitFor('active');
-        $this->waitForSsh();
-        $this->connection()->run(['mkdir', '-p', $this->root()]);
+
+        try {
+            $this->waitFor('active');
+            $this->waitForSsh();
+
+            $mkdir = $this->connection()->run(['mkdir', '-p', $this->root()]);
+
+            throw_unless($mkdir->successful(), ComputerUnavailable::class, $this->clean("Could not create the root [{$this->root()}] on droplet [{$this->dropletName()}]."));
+        } catch (Throwable $throwable) {
+            $this->discardDroplet($this->dropletId);
+
+            throw $throwable;
+        }
     }
 
     protected function currentStatus(): Status
@@ -144,7 +154,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         try {
             $response = $this->api(15)->get('/account');
         } catch (ConnectionException $connectionException) {
-            return Check::fail('digitalocean api', "Could not reach the DigitalOcean API: {$connectionException->getMessage()}");
+            return Check::fail('digitalocean api', $this->clean("Could not reach the DigitalOcean API: {$connectionException->getMessage()}"));
         }
 
         return $response->successful()
@@ -249,12 +259,24 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         }
     }
 
+    private function discardDroplet(int $id): void
+    {
+        $this->dropletId = null;
+        $this->cached = null;
+        $this->connection = null;
+
+        try {
+            $this->api()->delete("/droplets/{$id}");
+        } catch (Throwable) {
+        }
+    }
+
     private function removeSshKey(): void
     {
-        $fingerprint = $this->publicKey()->getFingerprint('md5');
+        $fingerprint = (string) $this->publicKey()->getFingerprint('md5');
         $response = $this->api()->get("/account/keys/{$fingerprint}");
 
-        if ($response->successful() && str_starts_with((string) $response->json('ssh_key.name'), 'laravel-computer ')) {
+        if ($response->successful() && (string) $response->json('ssh_key.name') === $this->sshKeyName($fingerprint)) {
             $this->ensureOk($this->api()->delete("/account/keys/{$fingerprint}"), 'delete ssh key');
         }
     }
@@ -347,7 +369,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         }
 
         $response = $this->api()->post('/account/keys', [
-            'name' => "laravel-computer {$fingerprint}",
+            'name' => $this->sshKeyName($fingerprint),
             'public_key' => (string) $public->toString('OpenSSH'),
         ]);
 
@@ -445,10 +467,25 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
             ->timeout($timeout);
     }
 
+    private function sshKeyName(string $fingerprint): string
+    {
+        return substr("laravel-computer {$this->tag()}", 0, 255 - strlen($fingerprint) - 1)." {$fingerprint}";
+    }
+
     private function ensureOk(Response $response, string $action): void
     {
         if ($response->failed()) {
-            throw new ComputerUnavailable("DigitalOcean {$action} failed ({$response->status()}): ".$response->body());
+            throw new ComputerUnavailable("DigitalOcean {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
         }
+    }
+
+    private function clean(string $message): string
+    {
+        $values = array_values(array_filter(
+            [(string) $this->config['token'], $this->config['passphrase'] ?? null],
+            fn (mixed $value): bool => is_string($value) && $value !== '',
+        ));
+
+        return str_replace($values, '[redacted]', $this->redact($message));
     }
 }

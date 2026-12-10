@@ -17,6 +17,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Throwable;
 
 class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
@@ -80,8 +81,12 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
             }
 
             return $this->runInSession($session, $this->framed(Shell::join($command).($stdin === null ? '' : ' < '.Shell::quote($stdin))), $timeout);
-        } catch (ConnectionException) {
-            return new ProcessResult('', '', 124, true);
+        } catch (ConnectionException $connectionException) {
+            if ($this->isTimeout($connectionException)) {
+                return new ProcessResult('', '', 124, true);
+            }
+
+            throw new ComputerUnavailable($this->clean("Daytona exec failed: {$connectionException->getMessage()}"), previous: $connectionException);
         } finally {
             $this->cleanUp($session, $folder);
         }
@@ -172,7 +177,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $this->sandbox = (array) $response->json();
         $this->waitFor('started');
 
-        $folder = $this->toolbox()->post('/files/folder?'.http_build_query(['path' => $this->root(), 'mode' => '0755']));
+        $folder = $this->toolboxClient()->post('/files/folder?'.http_build_query(['path' => $this->root(), 'mode' => '0755']));
         $this->ensureOk($folder, 'create root folder');
     }
 
@@ -228,7 +233,10 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $deadline = microtime(true) + $timeout;
 
         for ($attempt = 0; $attempt < max(1, $timeout * 4); $attempt++) {
-            $exitCode = $toolbox->get($path)->json('exitCode');
+            $poll = $toolbox->get($path);
+            $this->ensureOk($poll, 'poll command');
+
+            $exitCode = $poll->json('exitCode');
 
             if ($exitCode !== null) {
                 return $this->output($toolbox->get("{$path}/logs"), (int) $exitCode);
@@ -272,13 +280,13 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     private function cleanUp(string $session, ?string $folder): void
     {
         try {
-            $toolbox = $this->toolbox();
+            $toolbox = $this->toolboxClient();
             $toolbox->delete("/process/session/{$session}");
 
             if ($folder !== null) {
                 $toolbox->delete('/files?'.http_build_query(['path' => $folder, 'recursive' => 'true']));
             }
-        } catch (ConnectionException) {
+        } catch (Throwable) {
         }
     }
 
@@ -349,6 +357,11 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
             $this->boot();
         }
 
+        return $this->toolboxClient($timeout);
+    }
+
+    private function toolboxClient(int $timeout = 30): PendingRequest
+    {
         $base = rtrim((string) ($this->sandbox['toolboxProxyUrl'] ?? ''), '/');
 
         throw_if($base === '' || blank($this->sandbox['id'] ?? null), ComputerUnavailable::class, "Daytona sandbox [{$this->sandboxName()}] has no toolbox URL.");
@@ -380,10 +393,19 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         return filled($this->config[$key] ?? null) ? (int) $this->config[$key] : null;
     }
 
+    private function isTimeout(ConnectionException $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return str_contains($message, 'curl error 28')
+            || str_contains($message, 'timed out')
+            || str_contains($message, 'timeout');
+    }
+
     private function ensureOk(Response $response, string $action): void
     {
         if ($response->failed()) {
-            throw new ComputerUnavailable($this->clean("Daytona {$action} failed ({$response->status()}): ".substr($response->body(), 0, 500)));
+            throw new ComputerUnavailable("Daytona {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
         }
     }
 

@@ -2,6 +2,7 @@
 
 namespace Eznix86\Computer\Tests\Fixtures;
 
+use Closure;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -49,6 +50,14 @@ class FakeDaytonaApi
     public int $pollsBeforeSettled = 0;
 
     public bool $execConnectionDrops = false;
+
+    public ?string $execConnectionError = null;
+
+    public ?int $failPollWith = null;
+
+    public bool $failRootFolder = false;
+
+    public ?Closure $intercept = null;
 
     public ?int $failWith = null;
 
@@ -102,6 +111,12 @@ class FakeDaytonaApi
 
     public function handle(Request $request): mixed
     {
+        $intercepted = $this->intercept instanceof Closure ? ($this->intercept)($request) : null;
+
+        if ($intercepted !== null) {
+            return $intercepted;
+        }
+
         $path = (string) parse_url($request->url(), PHP_URL_PATH);
         $method = $request->method();
         $this->calls[] = "{$method} {$path}";
@@ -281,6 +296,10 @@ class FakeDaytonaApi
             return Http::response(['message' => 'command not found'], 404);
         }
 
+        if (! $logs && $this->failPollWith !== null) {
+            return Http::response(['message' => 'poll failed'], $this->failPollWith);
+        }
+
         if ($logs && $this->plainLogs) {
             return Http::response($command['stdout'].$command['stderr'], 200, ['Content-Type' => 'text/plain']);
         }
@@ -295,6 +314,10 @@ class FakeDaytonaApi
      */
     private function start(string $id, array $data): mixed
     {
+        if ($this->execConnectionError !== null) {
+            return Http::failedConnection($this->execConnectionError);
+        }
+
         if ($this->execConnectionDrops) {
             return Http::failedConnection('Operation timed out');
         }
@@ -389,6 +412,10 @@ class FakeDaytonaApi
 
     private function folder(string $path, string $mode): mixed
     {
+        if ($this->failRootFolder && $mode === '0755') {
+            return Http::response(['message' => 'cannot create folder'], 500);
+        }
+
         $this->directories[$path] = true;
         $this->modes[$path] = $mode;
 
