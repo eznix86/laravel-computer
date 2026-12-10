@@ -27,8 +27,6 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     public const array RUNTIMES = ['default', 'dev', 'dedicated'];
 
-    public const string WRAPPER = 'b=$1; t=$2; shift 2; i=/dev/null; [ -f "$b.in" ] && i=$b.in; timeout -s KILL "$t" "$@" <"$i" >"$b.out" 2>"$b.err"; echo $? >"$b.code"';
-
     /**
      * @param  array<string, mixed>  $config
      */
@@ -267,7 +265,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function commandQuery(array $command, string $base, int $timeout): string
     {
-        $argv = ['sh', '-c', self::WRAPPER, 'sh', $base, (string) max($timeout, 1), ...$command];
+        $argv = ['sh', '-c', view('computer::scripts.sprites-wrapper')->render(), 'sh', $base, (string) max($timeout, 1), ...$command];
 
         return implode('&', array_map(fn (string $arg): string => 'cmd='.rawurlencode($arg), $argv));
     }

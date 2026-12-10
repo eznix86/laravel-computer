@@ -8,7 +8,6 @@ use Closure;
 use Eznix86\Computer\Contracts\Computer;
 use Eznix86\Computer\Data\ExecOptions;
 use Eznix86\Computer\Exceptions\ComputerException;
-use Eznix86\Computer\Support\Shell;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 use SplFileInfo;
@@ -102,38 +101,41 @@ trait TransfersFiles
     {
         $size = $this->diskSize($disk, $source) ?? throw new ComputerException("File [{$source}] does not exist on disk [{$disk}].");
         $url = Storage::disk($disk)->temporaryUrl($source, now()->addMinutes(self::TRANSFER_URL_MINUTES));
-        $file = Shell::quote($path);
-        $part = Shell::quote("{$path}.part");
 
-        $this->transferThroughUrl($url, "download [{$source}] from disk [{$disk}]", implode('; ', [
-            'mkdir -p "$(dirname '.$file.')" || exit 1',
-            'if command -v curl > /dev/null 2>&1; then curl -fsSL --retry 2 -o '.$part.' "$COMPUTER_TRANSFER_URL"; elif command -v wget > /dev/null 2>&1; then wget -q -O '.$part.' "$COMPUTER_TRANSFER_URL"; else echo "curl or wget is needed in the computer to download through a URL." >&2; false; fi',
-            'status=$?',
-            'if [ "$status" -eq 0 ] && [ "$(wc -c < '.$part.' | tr -d " ")" != "'.$size.'" ]; then echo "Received $(wc -c < '.$part.' | tr -d " ") bytes, but the disk has '.$size.'." >&2; status=1; fi',
-            'if [ "$status" -eq 0 ]; then mv -f '.$part.' '.$file.'; else rm -f '.$part.'; exit "$status"; fi',
-        ]));
+        $this->transferThroughUrl(
+            $url,
+            "download [{$source}] from disk [{$disk}]",
+            view('computer::scripts.transfer-download')->render(),
+            env: [
+                'COMPUTER_TRANSFER_FILE' => $path,
+                'COMPUTER_TRANSFER_PART' => "{$path}.part",
+                'COMPUTER_TRANSFER_SIZE' => (string) $size,
+            ],
+        );
     }
 
     private function uploadThroughUrl(string $path, string $disk, string $target): void
     {
         ['url' => $url, 'headers' => $headers] = Storage::disk($disk)->temporaryUploadUrl($target, now()->addMinutes(self::TRANSFER_URL_MINUTES));
 
-        $headerArguments = [];
         $headerSecrets = [];
         $index = 0;
 
         foreach ($headers as $name => $value) {
-            $envName = "COMPUTER_TRANSFER_HEADER_{$index}";
-            $headerSecrets[$envName] = "{$name}: ".implode(', ', (array) $value);
-            $headerArguments[] = "-H \"\${$envName}\"";
+            $headerSecrets["COMPUTER_TRANSFER_HEADER_{$index}"] = "{$name}: ".implode(', ', (array) $value);
             $index++;
         }
 
-        $sent = $this->transferThroughUrl($url, "upload [{$path}] to disk [{$disk}]", implode('; ', [
-            'command -v curl > /dev/null 2>&1 || { echo "curl is needed in the computer to upload through a URL." >&2; exit 127; }',
-            'wc -c < '.Shell::quote($path).' | tr -d " " || exit 1',
-            implode(' ', ['curl -fsS --retry 2 -o /dev/null -X PUT -T', Shell::quote($path), ...$headerArguments, '"$COMPUTER_TRANSFER_URL"']),
-        ]), $headerSecrets);
+        $sent = $this->transferThroughUrl(
+            $url,
+            "upload [{$path}] to disk [{$disk}]",
+            view('computer::scripts.transfer-upload')->render(),
+            env: [
+                'COMPUTER_TRANSFER_PATH' => $path,
+                'COMPUTER_TRANSFER_HEADER_COUNT' => (string) $index,
+            ],
+            secrets: $headerSecrets,
+        );
 
         $stored = $this->diskSize($disk, $target);
 
@@ -141,11 +143,14 @@ trait TransfersFiles
     }
 
     /**
+     * @param  array<string, string>  $env
      * @param  array<string, string>  $secrets
      */
-    private function transferThroughUrl(string $url, string $action, string $command, array $secrets = []): string
+    private function transferThroughUrl(string $url, string $action, string $command, array $env = [], array $secrets = []): string
     {
-        $computer = $this->withSecrets(['COMPUTER_TRANSFER_URL' => $url, ...$secrets]);
+        $computer = $this
+            ->withEnv($env)
+            ->withSecrets(['COMPUTER_TRANSFER_URL' => $url, ...$secrets]);
         $result = $computer->exec($command, new ExecOptions(timeout: self::TRANSFER_TIMEOUT));
 
         throw_unless($result->successful(), ComputerException::class, "Could not {$action}: ".$computer->redact(trim($result->stderr ?: $result->stdout)));

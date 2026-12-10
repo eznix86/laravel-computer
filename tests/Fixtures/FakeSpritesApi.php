@@ -184,7 +184,7 @@ class FakeSpritesApi
         $this->sprites[$name]['status'] = 'running';
         $argv = $query['cmd'];
 
-        if (($argv[2] ?? null) !== SpritesComputer::WRAPPER) {
+        if (($argv[2] ?? null) !== view('computer::scripts.sprites-wrapper')->render()) {
             return Http::response('', 200);
         }
 

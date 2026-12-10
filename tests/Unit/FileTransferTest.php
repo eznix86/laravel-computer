@@ -10,6 +10,7 @@ use Eznix86\Computer\Testing\FakeComputer;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Process\Process;
 
 beforeEach(function (): void {
     Computer::fake();
@@ -68,9 +69,12 @@ it('downloads a disk file in the computer through a temporary URL that only trav
 
     expect(Computer::on('sandbox', 'files')->copyFromDisk('s3', 'uploads/video.mp4', 'inbox/video.mp4', viaUrl: true))->toBe('inbox/video.mp4');
 
-    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => str_contains($command, "curl -fsSL --retry 2 -o 'inbox/video.mp4.part' \"\$COMPUTER_TRANSFER_URL\"")
-        && str_contains($command, '!= "42" ]')
-        && str_contains($command, "mv -f 'inbox/video.mp4.part' 'inbox/video.mp4'")
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => str_contains($command, 'curl -fsSL --retry 2 -o "$COMPUTER_TRANSFER_PART" "$COMPUTER_TRANSFER_URL"')
+        && str_contains($command, 'mv -f "$COMPUTER_TRANSFER_PART" "$COMPUTER_TRANSFER_FILE"')
+        && ! str_contains($command, 'inbox/video.mp4')
+        && $options->env['COMPUTER_TRANSFER_FILE'] === 'inbox/video.mp4'
+        && $options->env['COMPUTER_TRANSFER_PART'] === 'inbox/video.mp4.part'
+        && $options->env['COMPUTER_TRANSFER_SIZE'] === '42'
         && $options->env['COMPUTER_TRANSFER_URL'] === 'https://files.test/uploads/video.mp4?signature=s3cr3t-signature');
     Event::assertDispatched(fn (CommandExecuting $event): bool => ! str_contains(serialize($event->options), 's3cr3t-signature') && ! str_contains($event->command, 's3cr3t-signature'));
 });
@@ -86,8 +90,11 @@ it('uploads a computer file to a disk through a temporary upload URL with its si
 
     expect(Computer::on('sandbox', 'files')->copyToDisk('out/site.zip', 's3', 'exports/site.zip', viaUrl: true))->toBe('exports/site.zip');
 
-    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => str_contains($command, "curl -fsS --retry 2 -o /dev/null -X PUT -T 'out/site.zip' -H \"\$COMPUTER_TRANSFER_HEADER_0\" -H \"\$COMPUTER_TRANSFER_HEADER_1\" \"\$COMPUTER_TRANSFER_URL\"")
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => str_contains($command, 'curl -fsS --retry 2 -o /dev/null -X PUT -T "$COMPUTER_TRANSFER_PATH" "$@" "$COMPUTER_TRANSFER_URL"')
+        && ! str_contains($command, 'out/site.zip')
         && ! str_contains($command, 'secret-header-token')
+        && $options->env['COMPUTER_TRANSFER_PATH'] === 'out/site.zip'
+        && $options->env['COMPUTER_TRANSFER_HEADER_COUNT'] === '2'
         && $options->env['COMPUTER_TRANSFER_URL'] === 'https://files.test/exports/site.zip?signature=s3cr3t-signature'
         && $options->env['COMPUTER_TRANSFER_HEADER_0'] === 'Host: files.test'
         && $options->env['COMPUTER_TRANSFER_HEADER_1'] === 'x-amz-security-token: secret-header-token');
@@ -120,4 +127,69 @@ it('refuses an upload the server accepted but did not store, and a download whos
         ->toThrow(ComputerException::class, 'Could not upload [out/site.zip] to disk [s3]: sent 12 bytes, but the disk has no file.')
         ->and(fn () => Computer::on('sandbox', 'files')->copyFromDisk('s3', 'missing.pdf', viaUrl: true))
         ->toThrow(ComputerException::class, 'File [missing.pdf] does not exist on disk [s3].');
+});
+
+it('executes the transfer download script cleanly in POSIX sh', function (): void {
+    $dir = $this->scratch.'/transfer-dl-'.bin2hex(random_bytes(4));
+    $bin = "{$dir}/bin";
+    mkdir($bin, 0755, true);
+
+    file_put_contents("{$bin}/curl", "#!/bin/sh\nout=\"\"\nwhile [ \$# -gt 0 ]; do\n    if [ \"\$1\" = \"-o\" ]; then out=\"\$2\"; shift 2; else shift; fi\ndone\nprintf 'hello world' > \"\$out\"\n");
+    chmod("{$bin}/curl", 0755);
+
+    $target = "{$dir}/nested/file.txt";
+    $process = new Process(['sh', '-c', view('computer::scripts.transfer-download')->render()], null, [
+        'PATH' => "{$bin}:".getenv('PATH'),
+        'COMPUTER_TRANSFER_URL' => 'https://files.test/file.txt?sig=1',
+        'COMPUTER_TRANSFER_FILE' => $target,
+        'COMPUTER_TRANSFER_PART' => "{$target}.part",
+        'COMPUTER_TRANSFER_SIZE' => '11',
+    ]);
+    $process->run();
+
+    expect($process->isSuccessful())->toBeTrue()
+        ->and(file_get_contents($target))->toBe('hello world')
+        ->and(file_exists("{$target}.part"))->toBeFalse();
+});
+
+it('executes the transfer upload script and passes indexed headers cleanly in POSIX sh', function (): void {
+    $dir = $this->scratch.'/transfer-ul-'.bin2hex(random_bytes(4));
+    $bin = "{$dir}/bin";
+    mkdir($bin, 0755, true);
+
+    $argsFile = "{$dir}/curl-args.txt";
+    file_put_contents("{$bin}/curl", "#!/bin/sh\nprintf '%s\\n' \"\$@\" > ".escapeshellarg($argsFile)."\n");
+    chmod("{$bin}/curl", 0755);
+
+    $source = "{$dir}/payload.bin";
+    file_put_contents($source, '0123456789ab');
+
+    $process = new Process(['sh', '-c', view('computer::scripts.transfer-upload')->render()], null, [
+        'PATH' => "{$bin}:".getenv('PATH'),
+        'COMPUTER_TRANSFER_URL' => 'https://files.test/upload?sig=1',
+        'COMPUTER_TRANSFER_PATH' => $source,
+        'COMPUTER_TRANSFER_HEADER_COUNT' => '2',
+        'COMPUTER_TRANSFER_HEADER_0' => 'Host: files.test',
+        'COMPUTER_TRANSFER_HEADER_1' => 'X-Token: a b \'c\' $(nope)',
+    ]);
+    $process->run();
+
+    expect($process->isSuccessful())->toBeTrue()
+        ->and(trim($process->getOutput()))->toBe('12')
+        ->and(explode("\n", rtrim((string) file_get_contents($argsFile), "\n")))->toBe([
+            '-fsS',
+            '--retry',
+            '2',
+            '-o',
+            '/dev/null',
+            '-X',
+            'PUT',
+            '-T',
+            $source,
+            '-H',
+            'Host: files.test',
+            '-H',
+            'X-Token: a b \'c\' $(nope)',
+            'https://files.test/upload?sig=1',
+        ]);
 });

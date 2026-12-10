@@ -25,6 +25,7 @@
         "illuminate/http": "^13.0",
         "illuminate/process": "^13.0",
         "illuminate/support": "^13.0",
+        "illuminate/view": "^13.0",
         "shipfastlabs/bashbox": "^0.1",
         "symfony/process": "^7.4||^8.0"
     },

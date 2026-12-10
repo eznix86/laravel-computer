@@ -51,13 +51,13 @@ class FakeMachine
 
         if ($argv[0] === 'sh' && $argv[1] === '-c') {
             return match ($argv[2]) {
-                MachineDriver::WRITE_SCRIPT => $this->write($argv[4], base64_decode(substr((string) $input, 0, (int) $argv[5])), (int) $argv[6]),
-                MachineDriver::LIST_SCRIPT => $this->list($argv[4]),
+                view('computer::scripts.machine.write')->render() => $this->write($argv[4], base64_decode(substr((string) $input, 0, (int) $argv[5])), (int) $argv[6]),
+                view('computer::scripts.machine.list')->render() => $this->list($argv[4]),
                 MachineDriver::EXISTS_SCRIPT => new ProcessResult('', '', $this->exists($argv[4]) ? 0 : 1),
-                MachineDriver::APPEND_SCRIPT => $this->write($argv[4], ($this->files[$argv[4]] ?? '').base64_decode(substr((string) $input, 0, (int) $argv[5]))),
-                MachineDriver::COMMIT_SCRIPT => $this->commit($argv[4], (int) $argv[5], $argv[6]),
-                MachineDriver::SIZE_SCRIPT => isset($this->files[$argv[4]]) ? new ProcessResult(strlen($this->files[$argv[4]])."\n", '', 0) : new ProcessResult('', '', 1),
-                MachineDriver::CHUNK_SCRIPT => new ProcessResult(chunk_split(base64_encode(substr($this->files[$argv[4]], (int) $argv[5] - 1, (int) $argv[6])), 76, "\n"), '', 0),
+                view('computer::scripts.machine.append')->render() => $this->write($argv[4], ($this->files[$argv[4]] ?? '').base64_decode(substr((string) $input, 0, (int) $argv[5]))),
+                view('computer::scripts.machine.commit')->render() => $this->commit($argv[4], (int) $argv[5], $argv[6]),
+                view('computer::scripts.machine.size')->render() => isset($this->files[$argv[4]]) ? new ProcessResult(strlen($this->files[$argv[4]])."\n", '', 0) : new ProcessResult('', '', 1),
+                view('computer::scripts.machine.chunk')->render() => new ProcessResult(chunk_split(base64_encode(substr($this->files[$argv[4]], (int) $argv[5] - 1, (int) $argv[6])), 76, "\n"), '', 0),
             };
         }
 

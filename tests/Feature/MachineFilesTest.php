@@ -69,9 +69,10 @@ it('keeps paths inside the root', function (ComputerContract $computer): void {
 
 it('reads an exact byte count and checks the size, because a pod exec can see end of input early', function (ComputerContract $computer): void {
     $computer->write('a.txt', 'hello');
+    $writeScript = view('computer::scripts.machine.write')->render();
 
-    expect(MachineDriver::WRITE_SCRIPT)->toContain('head -c "$2"')
-        ->and(MachineDriver::WRITE_SCRIPT)->toContain('= "$3" ]')
+    expect($writeScript)->toContain('head -c "$2"')
+        ->and($writeScript)->toContain('= "$3" ]')
         ->and($computer->read('a.txt'))->toBe('hello');
 })->with('machines');
 
@@ -128,11 +129,11 @@ it('throws when a chunked read returns fewer bytes than expected', function (): 
 
         protected function execute(array $command, ?string $input, int $timeout): ProcessResult
         {
-            if ($command[0] === 'sh' && $command[2] === MachineDriver::SIZE_SCRIPT) {
+            if ($command[0] === 'sh' && $command[2] === view('computer::scripts.machine.size')->render()) {
                 return new ProcessResult("10\n", '', 0);
             }
 
-            if ($command[0] === 'sh' && $command[2] === MachineDriver::CHUNK_SCRIPT) {
+            if ($command[0] === 'sh' && $command[2] === view('computer::scripts.machine.chunk')->render()) {
                 return new ProcessResult(base64_encode('ab'), '', 0);
             }
 
@@ -204,7 +205,7 @@ it('lists filenames containing newlines and dangling symlinks cleanly', function
     file_put_contents("{$dir}/line1\nline2.txt", 'abc');
     symlink("{$dir}/does-not-exist", "{$dir}/dangling");
 
-    $process = new Process(['sh', '-c', MachineDriver::LIST_SCRIPT, 'sh', $dir]);
+    $process = new Process(['sh', '-c', view('computer::scripts.machine.list')->render(), 'sh', $dir]);
     $process->run();
 
     expect($process->isSuccessful())->toBeTrue()

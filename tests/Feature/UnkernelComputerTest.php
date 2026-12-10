@@ -68,7 +68,8 @@ it('writes the command verbatim into a script with per-call env', function (): v
     expect($this->unkernel->boots[0]['command'])->toBe('echo "{$HOME}" \'q\'')
         ->and($script)->toStartWith("cd '/workspace' 2> /workspace/.computer/err")
         ->and($script)->toContain("export API_KEY='it'\\''s'")
-        ->and($script)->toContain('trap \'__c=$?; echo "$__c" > /workspace/.computer/code;');
+        ->and($script)->toContain('echo "$__c" > /workspace/.computer/code')
+        ->and($script)->toContain('trap __computer_exit EXIT');
 });
 
 it('rejects unsafe environment variable names', function (): void {

@@ -20,6 +20,8 @@ class ComputerServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'computer');
+
         if ($this->app->runningInConsole()) {
             $this->publishes([
                 __DIR__.'/../config/computer.php' => config_path('computer.php'),
