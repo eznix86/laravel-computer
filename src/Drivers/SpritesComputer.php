@@ -12,6 +12,7 @@ use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
+use Eznix86\Computer\Support\Shell;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -259,7 +260,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function commandQuery(array $command, string $base, int $timeout): string
     {
-        $argv = ['sh', '-c', view('computer::scripts.sprites-wrapper')->render(), 'sh', $base, (string) max($timeout, 1), ...$command];
+        $argv = ['sh', '-c', Shell::view('sprites-wrapper'), 'sh', $base, (string) max($timeout, 1), ...$command];
 
         return implode('&', array_map(fn (string $arg): string => 'cmd='.rawurlencode($arg), $argv));
     }

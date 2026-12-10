@@ -236,6 +236,6 @@ abstract class MachineDriver extends Driver implements Disposable
 
     private function script(string $name): string
     {
-        return view("computer::scripts.machine.{$name}")->render();
+        return Shell::view("machine.{$name}");
     }
 }

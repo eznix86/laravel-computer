@@ -142,13 +142,13 @@ class UnkernelComputer extends Driver implements Diagnosable, Disposable
     {
         $guest = self::GUEST_ROOT;
 
-        return view('computer::scripts.unkernel-run', [
+        return Shell::view('unkernel-run', [
             'guest' => $guest,
             'control' => $guest.'/'.self::CONTROL,
             'directory' => Shell::quote(PathGuard::join($guest, $cwd)),
             'exports' => Shell::exports($env),
             'command' => $command,
-        ])->render();
+        ]);
     }
 
     /**

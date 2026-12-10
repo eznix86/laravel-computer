@@ -8,6 +8,7 @@ use Closure;
 use Eznix86\Computer\Contracts\Computer;
 use Eznix86\Computer\Data\ExecOptions;
 use Eznix86\Computer\Exceptions\ComputerException;
+use Eznix86\Computer\Support\Shell;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
@@ -106,7 +107,7 @@ trait TransfersFiles
         $this->transferThroughUrl(
             $url,
             "download [{$source}] from disk [{$disk}]",
-            view('computer::scripts.transfer-download')->render(),
+            Shell::view('transfer-download'),
             env: [
                 'COMPUTER_TRANSFER_FILE' => $path,
                 'COMPUTER_TRANSFER_PART' => "{$path}.part",
@@ -129,7 +130,7 @@ trait TransfersFiles
         $sent = $this->transferThroughUrl(
             $upload['url'],
             "upload [{$path}] to disk [{$disk}]",
-            view('computer::scripts.transfer-upload')->render(),
+            Shell::view('transfer-upload'),
             env: [
                 'COMPUTER_TRANSFER_PATH' => $path,
                 'COMPUTER_TRANSFER_HEADER_COUNT' => (string) count($headerSecrets),
