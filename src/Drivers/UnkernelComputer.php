@@ -142,18 +142,30 @@ class UnkernelComputer extends Driver implements Diagnosable, Disposable
     {
         $guest = self::GUEST_ROOT;
         $control = $guest.'/'.self::CONTROL;
-        $directory = PathGuard::join($guest, $cwd);
         $exports = Shell::exports($env);
+        $exportLine = $exports === '' ? '' : $exports."\n";
+        $cd = Shell::quote(PathGuard::join($guest, $cwd));
 
-        return implode("\n", array_filter([
-            'cd '.Shell::quote($directory)." 2> {$control}/err || { echo 1 > {$control}/code; echo . > {$control}/cwd; exit 0; }",
-            $exports,
-            '{',
-            $command,
-            "} > {$control}/out 2> {$control}/err < /dev/null",
-            "echo \$? > {$control}/code",
-            "p=\$(pwd); case \"\$p\" in {$guest}) echo . ;; {$guest}/*) echo \"\${p#{$guest}/}\" ;; *) echo . ;; esac > {$control}/cwd",
-        ], fn (string $line): bool => $line !== ''))."\n";
+        return <<<SH
+        cd {$cd} 2> {$control}/err || {
+            echo 1 > {$control}/code
+            echo . > {$control}/cwd
+            exit 0
+        }
+        {$exportLine}__computer_exit() {
+            __c=\$?
+            echo "\$__c" > {$control}/code
+            __p=\$(pwd)
+            case "\$__p" in
+                {$guest}) echo . ;;
+                {$guest}/*) echo "\${__p#{$guest}/}" ;;
+                *) echo . ;;
+            esac > {$control}/cwd
+        }
+        trap __computer_exit EXIT
+        exec > {$control}/out 2> {$control}/err < /dev/null
+        {$command}
+        SH;
     }
 
     /**

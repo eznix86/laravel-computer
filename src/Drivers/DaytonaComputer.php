@@ -8,6 +8,7 @@ use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
@@ -17,9 +18,11 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Throwable;
 
 class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://app.daytona.io/api';
@@ -29,6 +32,8 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public const string SDK_VERSION = '0.170.0';
 
     public const int WAIT_ATTEMPTS = 300;
+
+    private const int POLL_SERVER_ERRORS = 3;
 
     private const array PENDING = ['creating', 'restoring', 'starting', 'stopping', 'pending_build', 'building_snapshot', 'pulling_snapshot', 'archiving', 'resizing', 'snapshotting', 'forking', 'pausing', 'resuming'];
 
@@ -80,8 +85,8 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
             }
 
             return $this->runInSession($session, $this->framed(Shell::join($command).($stdin === null ? '' : ' < '.Shell::quote($stdin))), $timeout);
-        } catch (ConnectionException) {
-            return new ProcessResult('', '', 124, true);
+        } catch (ConnectionException $connectionException) {
+            return $this->timeoutOrFail($connectionException);
         } finally {
             $this->cleanUp($session, $folder);
         }
@@ -172,7 +177,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $this->sandbox = (array) $response->json();
         $this->waitFor('started');
 
-        $folder = $this->toolbox()->post('/files/folder?'.http_build_query(['path' => $this->root(), 'mode' => '0755']));
+        $folder = $this->toolboxClient()->post('/files/folder?'.http_build_query(['path' => $this->root(), 'mode' => '0755']));
         $this->ensureOk($folder, 'create root folder');
     }
 
@@ -227,8 +232,21 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $path = "/process/session/{$session}/command/{$started->json('cmdId')}";
         $deadline = microtime(true) + $timeout;
 
+        $serverErrors = 0;
+
         for ($attempt = 0; $attempt < max(1, $timeout * 4); $attempt++) {
-            $exitCode = $toolbox->get($path)->json('exitCode');
+            $poll = $toolbox->get($path);
+
+            if ($poll->serverError() && ++$serverErrors <= self::POLL_SERVER_ERRORS) {
+                Sleep::for(250)->milliseconds();
+
+                continue;
+            }
+
+            $this->ensureOk($poll, 'poll command');
+            $serverErrors = 0;
+
+            $exitCode = $poll->json('exitCode');
 
             if ($exitCode !== null) {
                 return $this->output($toolbox->get("{$path}/logs"), (int) $exitCode);
@@ -272,13 +290,13 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     private function cleanUp(string $session, ?string $folder): void
     {
         try {
-            $toolbox = $this->toolbox();
+            $toolbox = $this->toolboxClient();
             $toolbox->delete("/process/session/{$session}");
 
             if ($folder !== null) {
                 $toolbox->delete('/files?'.http_build_query(['path' => $folder, 'recursive' => 'true']));
             }
-        } catch (ConnectionException) {
+        } catch (Throwable) {
         }
     }
 
@@ -349,6 +367,11 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
             $this->boot();
         }
 
+        return $this->toolboxClient($timeout);
+    }
+
+    private function toolboxClient(int $timeout = 30): PendingRequest
+    {
         $base = rtrim((string) ($this->sandbox['toolboxProxyUrl'] ?? ''), '/');
 
         throw_if($base === '' || blank($this->sandbox['id'] ?? null), ComputerUnavailable::class, "Daytona sandbox [{$this->sandboxName()}] has no toolbox URL.");
@@ -380,15 +403,13 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         return filled($this->config[$key] ?? null) ? (int) $this->config[$key] : null;
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiName(): string
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable($this->clean("Daytona {$action} failed ({$response->status()}): ".substr($response->body(), 0, 500)));
-        }
+        return 'Daytona';
     }
 
-    private function clean(string $message): string
+    protected function apiSecrets(): array
     {
-        return str_replace((string) $this->config['key'], '[redacted]', $this->redact($message));
+        return [$this->config['key'] ?? null];
     }
 }

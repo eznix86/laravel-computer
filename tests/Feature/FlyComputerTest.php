@@ -248,3 +248,53 @@ it('tells the doctor an app that does not exist yet will be created when org is 
     expect(app(Doctor::class)->check(config('computer.computers.fly')))
         ->toEqual([Check::pass('fly api', "app [{$this->config['app']}] will be created in org [personal] on first use")]);
 });
+
+it('redacts the API token and secrets and truncates long HTTP error bodies', function (): void {
+    $this->fly->failWith = 500;
+    $this->fly->failBody = 'boom fo1_secret ghp_fly_secret '.str_repeat('x', 800);
+
+    try {
+        Computer::on('fly')->withSecrets(['TOKEN' => 'ghp_fly_secret'])->exec('ls');
+    } catch (ComputerUnavailable $computerUnavailable) {
+        expect($computerUnavailable->getMessage())
+            ->toContain('Fly list machines failed (500): boom [redacted] [redacted] ')
+            ->not->toContain('fo1_secret')
+            ->not->toContain('ghp_fly_secret')
+            ->and(strlen($computerUnavailable->getMessage()))->toBeLessThan(600);
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.');
+});
+
+it('throws ComputerUnavailable on non-timeout network failures during exec', function (): void {
+    $computer = Computer::on('fly');
+    $computer->start();
+
+    $this->fly->execConnectionError = 'cURL error 6: Could not resolve host api.machines.dev fo1_secret';
+
+    try {
+        $computer->exec('ls');
+    } catch (ComputerUnavailable $computerUnavailable) {
+        expect($computerUnavailable->getMessage())
+            ->toContain('Fly exec failed:')
+            ->toContain('Could not resolve host')
+            ->not->toContain('fo1_secret');
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.');
+});
+
+it('reports cURL error 28 during exec as a timeout', function (): void {
+    $computer = Computer::on('fly');
+    $computer->start();
+
+    $this->fly->execConnectionError = 'cURL error 28: Resolving timed out after 45000 milliseconds';
+
+    $result = $computer->exec('sleep 999');
+
+    expect($result->timedOut)->toBeTrue()->and($result->exitCode)->toBe(124);
+});

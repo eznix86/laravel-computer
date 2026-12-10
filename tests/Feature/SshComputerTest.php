@@ -1,13 +1,23 @@
 <?php
 
 use Eznix86\Computer\Data\ExecOptions;
+use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
+use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
 use Eznix86\Computer\Exceptions\InvalidPath;
 use Eznix86\Computer\Facades\Computer;
 use Eznix86\Computer\Hosts\SshConnector;
 use Eznix86\Computer\Hosts\SshHost;
 use Eznix86\Computer\Tests\Factories\ComputerConfigFactory;
+use Eznix86\Computer\Tests\Fixtures\FakeSftp;
+use Eznix86\Computer\Tests\Fixtures\SftpSshHost;
+use Illuminate\Support\Facades\Log;
+
+function sftpHost(FakeSftp $sftp): SftpSshHost
+{
+    return new SftpSshHost(['host' => 'example.test', 'username' => 'root', 'password' => 'x'], $sftp);
+}
 
 beforeEach(function (): void {
     $this->connector = app(SshConnector::class);
@@ -104,4 +114,89 @@ it('accepts absolute paths inside an absolute root and refuses the rest', functi
 
     expect($computer->read('a.txt'))->toBe('a')
         ->and(fn () => $computer->read('/home/forge/.ssh/id_ed25519'))->toThrow(InvalidPath::class, "outside the computer's root [/home/forge/computer/acme]");
+});
+
+it('refuses dangling symlinks on an SSH host', function (): void {
+    $computer = Computer::on('server', 'acme');
+    $computer->write('a.txt', 'a');
+
+    $this->host->symlink('/home/forge/computer/acme/escape', '/home/forge/.ssh/authorized_keys');
+
+    expect(fn () => $computer->write('escape', 'ssh-ed25519 ...'))->toThrow(InvalidPath::class);
+});
+
+it('warns once per unpinned SSH host instead of once globally', function (): void {
+    Log::spy();
+
+    foreach (['alpha.test', 'alpha.test', 'beta.test'] as $name) {
+        new SftpSshHost(['host' => $name, 'username' => 'root', 'password' => 'x'], new FakeSftp)->run(['true']);
+    }
+
+    Log::shouldHaveReceived('warning')->with("SSH host [alpha.test] is not pinned. Set a 'fingerprint' to verify its host key.")->once();
+    Log::shouldHaveReceived('warning')->with("SSH host [beta.test] is not pinned. Set a 'fingerprint' to verify its host key.")->once();
+});
+
+it('returns exit code 124 when a command times out', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->timesOut = true;
+
+    $result = sftpHost($sftp)->run(['sleep', '10'], timeout: 5);
+
+    expect($result->timedOut)->toBeTrue()
+        ->and($result->exitCode)->toBe(124)
+        ->and($sftp->lastTimeout)->toBe(5);
+});
+
+it('disconnects and reconnects after a command times out', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->timesOut = true;
+    $host = sftpHost($sftp);
+
+    $host->run(['sleep', '10']);
+
+    expect($sftp->disconnects)->toBe(1);
+
+    $sftp->timesOut = false;
+    $host->run(['true']);
+
+    expect($host->opened)->toBe(2);
+});
+
+it('never turns a missing exit status into exit code 0', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->status = false;
+
+    expect(sftpHost($sftp)->run(['false'])->exitCode)->toBe(1);
+});
+
+it('reports a connection that dropped before the exit status as unavailable', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->status = false;
+    $sftp->dropsOnExec = true;
+
+    expect(fn (): ProcessResult => sftpHost($sftp)->run(['true']))->toThrow(ComputerUnavailable::class);
+});
+
+it('throws when SFTP delete fails', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->existing = ['/tmp/locked'];
+    $sftp->deleteSucceeds = false;
+
+    expect(fn () => sftpHost($sftp)->delete('/tmp/locked'))->toThrow(ComputerException::class, 'Could not delete [/tmp/locked] over SFTP.');
+});
+
+it('lists a symlink to a directory as a directory and a symlink to a file as a file', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->directories = ['/tmp/dir-link'];
+    $sftp->listing['/tmp'] = [
+        '.' => ['type' => 2],
+        '..' => ['type' => 2],
+        'dir-link' => ['type' => 3, 'size' => 10],
+        'file-link' => ['type' => 3, 'size' => 20],
+    ];
+
+    expect(sftpHost($sftp)->list('/tmp'))->toEqual([
+        new FileEntry('dir-link', FileEntry::DIRECTORY),
+        new FileEntry('file-link', FileEntry::FILE, 20),
+    ]);
 });

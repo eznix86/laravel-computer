@@ -35,6 +35,7 @@ class FakeDocker
 
                 return new ProcessResult(bin2hex(random_bytes(32))."\n", '', 0);
             case 'start':
+            case 'unpause':
                 $this->containers[$arguments[1]] = 'running';
 
                 return new ProcessResult($arguments[1]."\n", '', 0);

@@ -326,3 +326,66 @@ it('does not leak the token when the token is refused', function (): void {
 
     $this->fail('No exception was thrown.');
 });
+
+it('redacts the API token and secrets and truncates long HTTP error bodies', function (): void {
+    $this->api->failWith = 500;
+    $this->api->failBody = 'boom sprites_secret ghp_sprites_secret '.str_repeat('x', 800);
+
+    try {
+        sprites()->withSecrets(['TOKEN' => 'ghp_sprites_secret'])->exec('ls');
+    } catch (ComputerUnavailable $computerUnavailable) {
+        expect($computerUnavailable->getMessage())
+            ->toContain('Sprites get sprite failed (500): boom [redacted] [redacted] ')
+            ->not->toContain('sprites_secret')
+            ->not->toContain('ghp_sprites_secret')
+            ->and(strlen($computerUnavailable->getMessage()))->toBeLessThan(600);
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.');
+});
+
+it('throws ComputerUnavailable on non-timeout network failures during exec', function (): void {
+    $computer = sprites();
+    $computer->start();
+
+    $this->api->execConnectionError = 'cURL error 35: SSL connect error sprites_secret';
+
+    try {
+        $computer->exec('ls');
+    } catch (ComputerUnavailable $computerUnavailable) {
+        expect($computerUnavailable->getMessage())
+            ->toContain('Sprites exec failed:')
+            ->toContain('SSL connect error')
+            ->not->toContain('sprites_secret');
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.');
+});
+
+it('reports cURL error 28 during exec as a timeout', function (): void {
+    $computer = sprites();
+    $computer->start();
+
+    $this->api->execConnectionError = 'cURL error 28: Operation timed out after 45000 milliseconds';
+
+    $result = $computer->exec('sleep 999');
+
+    expect($result->timedOut)->toBeTrue()->and($result->exitCode)->toBe(124);
+});
+
+it('ignores 404 when deleting a path that does not exist', function (): void {
+    $computer = sprites();
+    $computer->start();
+
+    $this->api->intercept = fn (Request $request) => $request->method() === 'DELETE' && str_contains($request->url(), '/fs/delete')
+        ? Http::response(['error' => 'not found'], 404)
+        : null;
+
+    $computer->delete('missing.txt');
+
+    expect($this->api->sprites)->toHaveCount(1);
+});

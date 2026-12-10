@@ -7,17 +7,18 @@ use Eznix86\Computer\Contracts\HasLifecycle;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://api.machines.dev/v1';
@@ -43,7 +44,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         try {
             $response = $this->api(15)->get($this->appPath('machines'));
         } catch (ConnectionException $connectionException) {
-            return [Check::fail('fly api', "Could not reach the Fly API: {$connectionException->getMessage()}")];
+            return [Check::fail('fly api', $this->clean("Could not reach the Fly API: {$connectionException->getMessage()}"))];
         }
 
         return [match (true) {
@@ -80,8 +81,8 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
                 'timeout' => $timeout,
                 'stdin' => $input,
             ], fn (array|int|string|null $value): bool => $value !== null));
-        } catch (ConnectionException) {
-            return new ProcessResult('', '', 124, true);
+        } catch (ConnectionException $connectionException) {
+            return $this->timeoutOrFail($connectionException);
         }
 
         if ($response->status() === 408) {
@@ -320,10 +321,13 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
             ->timeout($timeout);
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiName(): string
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable("Fly {$action} failed ({$response->status()}): ".$response->body());
-        }
+        return 'Fly';
+    }
+
+    protected function apiSecrets(): array
+    {
+        return [$this->config['token'] ?? null];
     }
 }

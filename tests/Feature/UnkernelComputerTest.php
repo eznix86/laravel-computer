@@ -11,6 +11,20 @@ use Eznix86\Computer\Facades\Computer;
 use Eznix86\Computer\Tests\Factories\ComputerConfigFactory;
 use Eznix86\Computer\Tests\Fixtures\FakeHost;
 use Eznix86\Computer\Tests\Fixtures\FakeUnkernel;
+use Eznix86\Computer\Tests\Fixtures\PlainHost;
+
+function runGuestScript(string $scratch, string $script): string
+{
+    $guest = $scratch.'/unkernel-guest-'.bin2hex(random_bytes(4));
+    mkdir("{$guest}/.computer", 0755, true);
+    mkdir("{$guest}/sub", 0755, true);
+
+    $scriptPath = "{$guest}/.computer/run.sh";
+    file_put_contents($scriptPath, str_replace(UnkernelComputer::GUEST_ROOT, $guest, $script));
+    exec('sh '.escapeshellarg($scriptPath).' 2>/dev/null');
+
+    return $guest;
+}
 
 beforeEach(function (): void {
     $this->host = new FakeHost($this->unkernel = new FakeUnkernel);
@@ -68,7 +82,8 @@ it('writes the command verbatim into a script with per-call env', function (): v
     expect($this->unkernel->boots[0]['command'])->toBe('echo "{$HOME}" \'q\'')
         ->and($script)->toStartWith("cd '/workspace' 2> /workspace/.computer/err")
         ->and($script)->toContain("export API_KEY='it'\\''s'")
-        ->and($script)->toContain('echo $? > /workspace/.computer/code');
+        ->and($script)->toContain('echo "$__c" > /workspace/.computer/code')
+        ->and($script)->toContain('trap __computer_exit EXIT');
 });
 
 it('rejects unsafe environment variable names', function (): void {
@@ -146,6 +161,20 @@ it('refuses symlinks that point outside the workspace', function (): void {
     $computer->read('passwd');
 })->throws(InvalidPath::class);
 
+it('refuses dangling symlinks at the leaf or in an intermediate directory', function (): void {
+    $computer = Computer::on('sandbox', 'demo');
+    $computer->write('ok.txt', 'ok');
+
+    $this->host->symlink('/srv/computers/demo/dangling', '/etc/cron.d/evil');
+    $this->host->symlink('/srv/computers/demo/dangling-dir', '/etc/nonexistent');
+
+    expect(fn () => $computer->write('dangling', 'evil'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->read('dangling'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->write('dangling-dir/file.txt', 'evil'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->exists('dangling-dir/file.txt'))->toThrow(InvalidPath::class)
+        ->and(fn () => $computer->delete('dangling'))->toThrow(InvalidPath::class);
+});
+
 it('maps lifecycle onto the disk image', function (): void {
     $computer = Computer::on('sandbox', 'demo');
 
@@ -186,4 +215,37 @@ it('deletes the script with its env from the host once the run ends, even when t
 
     expect(fn () => $computer->exec('echo $TOKEN', new ExecOptions(env: ['TOKEN' => 'ghp_secret_value'])))->toThrow(ComputerUnavailable::class)
         ->and($this->host->exists('/srv/computers/demo/.computer/run.sh'))->toBeFalse();
+});
+
+it('records exit code, cwd and output when the command calls exit', function (string $command, int $expectedCode, string $expectedCwd, string $expectedStdout): void {
+    Computer::on('sandbox', 'demo')->exec($command);
+
+    $guest = runGuestScript($this->scratch, $this->unkernel->boots[0]['script']);
+
+    expect((int) trim((string) file_get_contents("{$guest}/.computer/code")))->toBe($expectedCode)
+        ->and(trim((string) file_get_contents("{$guest}/.computer/cwd")))->toBe($expectedCwd)
+        ->and((string) file_get_contents("{$guest}/.computer/out"))->toBe($expectedStdout);
+})->with([
+    'exit 0' => ['echo ok; exit 0', 0, '.', "ok\n"],
+    'exit 1 after cd' => ['cd sub; echo done; exit 7', 7, 'sub', "done\n"],
+]);
+
+it('records a failing exit code and the error when the command has an unmatched brace', function (): void {
+    Computer::on('sandbox', 'demo')->exec('}');
+
+    $guest = runGuestScript($this->scratch, $this->unkernel->boots[0]['script']);
+
+    expect((int) trim((string) file_get_contents("{$guest}/.computer/code")))->not->toBe(0)
+        ->and(trim((string) file_get_contents("{$guest}/.computer/err")))->not->toBeEmpty()
+        ->and(trim((string) file_get_contents("{$guest}/.computer/cwd")))->toBe('.');
+});
+
+it('works with a custom host that implements only the Host contract', function (): void {
+    Computer::extendHost('plain', fn () => new PlainHost($this->host));
+    config()->set('computer.computers.sandbox.host', ['type' => 'plain']);
+
+    $computer = Computer::on('sandbox', 'demo');
+    $computer->write('notes.md', 'hi');
+
+    expect($computer->read('notes.md'))->toBe('hi');
 });

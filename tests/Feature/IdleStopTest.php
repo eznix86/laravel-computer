@@ -192,3 +192,25 @@ it('sends the job to the configured connection, queue and cache store', function
     expect(Cache::store('file')->has(ARMED))->toBeTrue()
         ->and(Cache::store('array')->has(ARMED))->toBeFalse();
 });
+
+it('ignores non-positive idle_stop values', function (int $seconds): void {
+    config()->set('computer.computers.docker.idle_stop', $seconds);
+    Cache::spy();
+
+    Computer::on('docker', 'team-1')->exec('ls');
+
+    Cache::shouldNotHaveReceived('store');
+    Queue::assertNothingPushed();
+})->with([0, -30]);
+
+it('marks a computer used even when the call fails', function (Closure $failure): void {
+    $computer = Computer::on('docker', 'team-1');
+    $this->host->handle(fn (): ProcessResult => new ProcessResult('', 'daemon down', 1));
+
+    expect(fn () => $failure($computer))->toThrow(ComputerUnavailable::class);
+
+    expect(Cache::get(LAST_USED))->toBe(now()->getTimestamp());
+})->with([
+    'exec' => fn ($computer) => $computer->exec('ls'),
+    'read' => fn ($computer) => $computer->read('a.txt'),
+]);

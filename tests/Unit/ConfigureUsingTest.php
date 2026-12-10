@@ -38,6 +38,22 @@ it('merges nested settings instead of replacing the whole array', function (): v
     expect((fn () => $this->config['guest'])->call($computer))->toBe(['cpu_kind' => 'shared', 'cpus' => 1, 'memory_mb' => 4096]);
 });
 
+it('replaces list settings wholesale instead of merging by index', function (): void {
+    config()->set('computer.computers.do', ComputerConfigFactory::new()->digitalocean('test-key')->make([
+        'ssh_from' => ['0.0.0.0/0', '::/0'],
+        'network' => ['enabled' => true, 'allow' => ['https://a.test', 'https://b.test']],
+    ]));
+    Computer::configureUsing('do', fn (): array => [
+        'ssh_from' => ['203.0.113.10/32'],
+        'network' => ['allow' => ['https://c.test']],
+    ]);
+
+    $computer = Computer::on('do', 'team-1');
+
+    expect($computer->config()['ssh_from'])->toBe(['203.0.113.10/32'])
+        ->and($computer->config()['network'])->toBe(['enabled' => true, 'allow' => ['https://c.test']]);
+});
+
 it('receives the normalized name and the config it starts from', function (): void {
     Computer::configureUsing('docker', function (string $name, array $config) use (&$received): array {
         $received = [$name, $config['memory']];

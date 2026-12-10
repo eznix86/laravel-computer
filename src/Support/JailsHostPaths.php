@@ -2,6 +2,7 @@
 
 namespace Eznix86\Computer\Support;
 
+use Eznix86\Computer\Contracts\DetectsLinks;
 use Eznix86\Computer\Contracts\Host;
 use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Exceptions\ComputerException;
@@ -28,6 +29,8 @@ trait JailsHostPaths
 
                 return $full;
             }
+
+            throw_if($this->host() instanceof DetectsLinks && $this->host()->isLink($candidate), InvalidPath::class, "Path [{$relative}] is outside the computer's root.");
 
             if ($candidate === $workspace || dirname($candidate) === $candidate) {
                 return $full;

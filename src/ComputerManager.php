@@ -24,6 +24,7 @@ use Eznix86\Computer\Testing\ComputerFake;
 use Eznix86\Computer\Tools\ComputerTools;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Arr;
 use Laravel\Ai\Contracts\Tool;
 
 /**
@@ -188,7 +189,25 @@ class ComputerManager
             throw_if(array_key_exists($locked, $settings), ComputerException::class, "configureUsing() for computer [{$key}] cannot change '{$locked}'.");
         }
 
-        return array_replace_recursive($config, $settings);
+        return $this->mergeConfig($config, $settings);
+    }
+
+    /**
+     * @param  array<string, mixed>  $base
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function mergeConfig(array $base, array $overrides): array
+    {
+        foreach ($overrides as $key => $value) {
+            $existing = $base[$key] ?? null;
+
+            $base[$key] = is_array($existing) && is_array($value) && Arr::isAssoc($existing) && Arr::isAssoc($value)
+                ? $this->mergeConfig($existing, $value)
+                : $value;
+        }
+
+        return $base;
     }
 
     /**

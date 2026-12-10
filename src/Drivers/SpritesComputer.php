@@ -8,17 +8,19 @@ use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Throwable;
 
 class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://api.sprites.dev';
@@ -27,7 +29,19 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     public const array RUNTIMES = ['default', 'dev', 'dedicated'];
 
-    public const string WRAPPER = 'b=$1; t=$2; shift 2; i=/dev/null; [ -f "$b.in" ] && i=$b.in; timeout -s KILL "$t" "$@" <"$i" >"$b.out" 2>"$b.err"; echo $? >"$b.code"';
+    public const string WRAPPER = <<<'SH'
+        base=$1
+        timeout=$2
+        shift 2
+
+        input=/dev/null
+        if [ -f "$base.in" ]; then
+            input="$base.in"
+        fi
+
+        timeout -s KILL "$timeout" "$@" < "$input" > "$base.out" 2> "$base.err"
+        echo $? > "$base.code"
+        SH;
 
     /**
      * @param  array<string, mixed>  $config
@@ -48,7 +62,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
         try {
             $response = $this->api(15)->get('/v1/sprites');
         } catch (ConnectionException $connectionException) {
-            return [Check::fail('sprites api', "Could not reach the Sprites API: {$connectionException->getMessage()}")];
+            return [Check::fail('sprites api', $this->clean("Could not reach the Sprites API: {$connectionException->getMessage()}"))];
         }
 
         return [match (true) {
@@ -79,8 +93,8 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
             try {
                 $response = $this->api($timeout + 15)->post($this->spritePath('exec').'?'.$this->commandQuery($command, $base, $timeout));
-            } catch (ConnectionException) {
-                return new ProcessResult('', '', 124, true);
+            } catch (ConnectionException $connectionException) {
+                return $this->timeoutOrFail($connectionException);
             }
 
             $this->ensureOk($response, 'exec');
@@ -196,7 +210,11 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $this->ensureReady();
 
-        $this->ensureOk($this->api()->delete($this->spritePath('fs/delete'), ['path' => $this->machinePath($path), 'recursive' => true]), 'delete');
+        $response = $this->api()->delete($this->spritePath('fs/delete'), ['path' => $this->machinePath($path), 'recursive' => true]);
+
+        if ($response->status() !== 404) {
+            $this->ensureOk($response, 'delete');
+        }
     }
 
     private function ensureReady(): void
@@ -250,7 +268,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         try {
             $this->api(15)->delete($this->spritePath('fs/delete'), ['path' => "{$base}.*"]);
-        } catch (ConnectionException) {
+        } catch (Throwable) {
         }
     }
 
@@ -305,10 +323,13 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
             ->timeout($timeout);
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiName(): string
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable("Sprites {$action} failed ({$response->status()}): ".$response->body());
-        }
+        return 'Sprites';
+    }
+
+    protected function apiSecrets(): array
+    {
+        return [$this->config['token'] ?? null];
     }
 }

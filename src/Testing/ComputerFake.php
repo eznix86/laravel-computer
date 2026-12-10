@@ -6,12 +6,13 @@ use Closure;
 use Eznix86\Computer\Data\ExecOptions;
 use Eznix86\Computer\Data\ExecResult;
 use Eznix86\Computer\Exceptions\ComputerException;
+use Eznix86\Computer\Support\PathGuard;
 use PHPUnit\Framework\Assert;
 
 class ComputerFake
 {
     /**
-     * @var list<array{pattern: string, result: ExecResult}>
+     * @var list<array{pattern: string, result: Closure(string, ExecOptions): ExecResult|ExecResult}>
      */
     protected array $expectations = [];
 
@@ -24,6 +25,11 @@ class ComputerFake
      * @var list<array{path: string, contents: string, computer: FakeComputer}>
      */
     protected array $written = [];
+
+    /**
+     * @var list<array{path: string, computer: FakeComputer}>
+     */
+    protected array $deleted = [];
 
     protected bool $strict = false;
 
@@ -45,11 +51,19 @@ class ComputerFake
         return new FakeComputer($config, $key, $name, $this);
     }
 
-    public function expect(string $command, string $stdout = '', string $stderr = '', int $exitCode = 0, bool $timedOut = false): static
+    /**
+     * @param  Closure(string, ExecOptions): ExecResult|ExecResult|string  $stdout
+     */
+    public function expect(string $command, Closure|ExecResult|string $stdout = '', string $stderr = '', int $exitCode = 0, bool $timedOut = false): static
     {
+        $result = match (true) {
+            $stdout instanceof Closure, $stdout instanceof ExecResult => $stdout,
+            default => new ExecResult($stdout, $stderr, $timedOut ? 124 : $exitCode, 0.0, $timedOut),
+        };
+
         $this->expectations[] = [
             'pattern' => $command,
-            'result' => new ExecResult($stdout, $stderr, $timedOut ? 124 : $exitCode, 0.0, $timedOut),
+            'result' => $result,
         ];
 
         return $this;
@@ -68,7 +82,7 @@ class ComputerFake
 
         foreach ($this->expectations as $expectation) {
             if ($this->matches($expectation['pattern'], $command)) {
-                return $expectation['result'];
+                return value($expectation['result'], $command, $options);
             }
         }
 
@@ -80,6 +94,11 @@ class ComputerFake
     public function recordWrite(FakeComputer $computer, string $path, string $contents): void
     {
         $this->written[] = ['path' => $path, 'contents' => $contents, 'computer' => $computer];
+    }
+
+    public function recordDelete(FakeComputer $computer, string $path): void
+    {
+        $this->deleted[] = ['path' => $path, 'computer' => $computer];
     }
 
     public function assertExecuted(string|Closure $command, ?int $times = null): void
@@ -110,12 +129,29 @@ class ComputerFake
 
     public function assertWritten(string $path, ?string $contents = null): void
     {
-        $matches = array_filter(
+        $normalized = PathGuard::file($path);
+        $matched = array_any(
             $this->written,
-            fn (array $write): bool => $write['path'] === ltrim($path, '/') && ($contents === null || $write['contents'] === $contents),
+            fn (array $write): bool => $write['path'] === $normalized && ($contents === null || $write['contents'] === $contents),
         );
 
-        Assert::assertNotEmpty($matches, "The file [{$path}] was not written".($contents === null ? '.' : ' with the expected contents.'));
+        Assert::assertTrue($matched, "The file [{$path}] was not written".($contents === null ? '.' : ' with the expected contents.'));
+    }
+
+    public function assertNotWritten(string $path): void
+    {
+        Assert::assertFalse(
+            in_array(PathGuard::file($path), array_column($this->written, 'path'), true),
+            "The file [{$path}] was written.",
+        );
+    }
+
+    public function assertDeleted(string $path): void
+    {
+        Assert::assertTrue(
+            in_array(PathGuard::file($path), array_column($this->deleted, 'path'), true),
+            "The path [{$path}] was not deleted.",
+        );
     }
 
     /**

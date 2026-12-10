@@ -500,3 +500,96 @@ it('fails when the sandbox has no toolbox URL', function (): void {
 
     daytona()->exec('ls');
 })->throws(ComputerUnavailable::class, 'has no toolbox URL');
+
+it('throws ComputerUnavailable on non-timeout network failures during exec', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->execConnectionError = 'cURL error 7: Failed to connect to proxy.daytona.test dtn_secret_key';
+
+    try {
+        $computer->exec('ls');
+    } catch (ComputerUnavailable $computerUnavailable) {
+        expect($computerUnavailable->getMessage())
+            ->toContain('Daytona exec failed:')
+            ->toContain('Failed to connect')
+            ->not->toContain('dtn_secret_key');
+
+        return;
+    }
+
+    $this->fail('No exception was thrown.');
+});
+
+it('reports cURL error 28 during exec as a timeout', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->execConnectionError = 'cURL error 28: Operation timed out after 45001 milliseconds';
+
+    $result = $computer->exec('sleep 999');
+
+    expect($result->timedOut)->toBeTrue()->and($result->exitCode)->toBe(124);
+});
+
+it('does not mark the sandbox ready or re-enter boot when creating the root folder fails', function (): void {
+    $this->daytona->failRootFolder = true;
+    $computer = daytona();
+
+    expect(fn () => $computer->start())->toThrow(ComputerUnavailable::class, 'Daytona create root folder failed (500)');
+
+    $this->daytona->failRootFolder = false;
+    $this->daytona->calls = [];
+
+    $computer->exec('ls');
+
+    expect($this->daytona->calls[0])->toBe('GET /api/sandbox/computer-daytona-team-1');
+});
+
+it('fails at once when polling a command returns a client error', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->failPollWith = 403;
+
+    expect(fn (): ExecResult => $computer->exec('ls', new ExecOptions(timeout: 5)))
+        ->toThrow(ComputerUnavailable::class, 'Daytona poll command failed (403)');
+
+    Sleep::assertNeverSlept();
+});
+
+it('keeps polling through three server errors in a row', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->failPollWith = 503;
+    $this->daytona->failPollTimes = 3;
+
+    expect($computer->exec('ls', new ExecOptions(timeout: 5))->exitCode)->toBe(0);
+});
+
+it('fails on the fourth server error in a row while polling a command', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->failPollWith = 503;
+    $this->daytona->failPollTimes = 4;
+
+    expect(fn (): ExecResult => $computer->exec('ls', new ExecOptions(timeout: 5)))
+        ->toThrow(ComputerUnavailable::class, 'Daytona poll command failed (503)');
+});
+
+it('preserves the original exec error when cleanup throws any Throwable', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->failExec = true;
+    $this->daytona->intercept = function (Request $request): mixed {
+        throw_if($request->method() === 'DELETE' && str_contains($request->url(), '/process/session/'), RuntimeException::class, 'cleanup exploded');
+
+        return null;
+    };
+
+    expect(fn (): ExecResult => $computer->exec('true'))
+        ->toThrow(ComputerUnavailable::class, 'Daytona exec failed (500)');
+});
