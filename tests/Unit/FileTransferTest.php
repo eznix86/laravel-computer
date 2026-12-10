@@ -2,6 +2,7 @@
 
 use Eznix86\Computer\Contracts\Computer as ComputerContract;
 use Eznix86\Computer\Data\ExecOptions;
+use Eznix86\Computer\Drivers\MachineDriver;
 use Eznix86\Computer\Events\CommandExecuting;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\InvalidPath;
@@ -80,7 +81,7 @@ it('downloads a disk file in the computer through a temporary URL that only trav
 });
 
 it('uploads a computer file to a disk through a temporary upload URL with its signed headers', function (): void {
-    $fake = Computer::fake()->expect('/curl -fsS/', stdout: "12\n");
+    $fake = Computer::fake()->expect('/wc -c/', stdout: "12\n");
     Storage::fake('s3')->buildTemporaryUploadUrlsUsing(fn (string $path): array => [
         'url' => "https://files.test/{$path}?signature=s3cr3t-signature",
         'headers' => ['Host' => ['files.test'], 'x-amz-security-token' => 'secret-header-token'],
@@ -103,6 +104,16 @@ it('uploads a computer file to a disk through a temporary upload URL with its si
         && ! str_contains($event->command, 's3cr3t-signature'));
 });
 
+it('reads the uploaded byte count even when a secret is a digit of it', function (): void {
+    Computer::fake()->expect('/wc -c/', stdout: "12\n");
+    Storage::fake('s3')->buildTemporaryUploadUrlsUsing(fn (string $path): array => ['url' => "https://files.test/{$path}", 'headers' => []]);
+    Storage::disk('s3')->put('exports/site.zip', str_repeat('z', 12));
+
+    $computer = Computer::on('sandbox', 'files')->withSecrets(['PIN' => '1']);
+
+    expect($computer->copyToDisk('out/site.zip', 's3', 'exports/site.zip', viaUrl: true))->toBe('exports/site.zip');
+});
+
 it('fails with the computer error and keeps the temporary URL out of it', function (): void {
     Computer::fake()->expect('/curl/', stderr: 'wget: server returned error: HTTP/1.1 403 Forbidden for https://files.test/a.pdf?signature=s3cr3t-signature', exitCode: 8);
     Storage::fake('s3')->buildTemporaryUrlsUsing(fn (string $path): string => "https://files.test/{$path}?signature=s3cr3t-signature");
@@ -120,7 +131,7 @@ it('keeps a URL transfer inside the root', function (): void {
 })->throws(InvalidPath::class);
 
 it('refuses an upload the server accepted but did not store, and a download whose source is missing', function (): void {
-    Computer::fake()->expect('/curl -fsS/', stdout: "12\n");
+    Computer::fake()->expect('/wc -c/', stdout: "12\n");
     Storage::fake('s3')->buildTemporaryUploadUrlsUsing(fn (string $path): array => ['url' => "https://files.test/{$path}", 'headers' => []]);
 
     expect(fn () => Computer::on('sandbox', 'files')->copyToDisk('out/site.zip', 's3', viaUrl: true))
@@ -138,7 +149,7 @@ it('executes the transfer download script cleanly in POSIX sh', function (): voi
     chmod("{$bin}/curl", 0755);
 
     $target = "{$dir}/nested/file.txt";
-    $process = new Process(['sh', '-c', view('computer::scripts.transfer-download')->render()], null, [
+    $process = new Process(['sh', '-c', MachineDriver::TRANSFER_DOWNLOAD_SCRIPT], null, [
         'PATH' => "{$bin}:".getenv('PATH'),
         'COMPUTER_TRANSFER_URL' => 'https://files.test/file.txt?sig=1',
         'COMPUTER_TRANSFER_FILE' => $target,
@@ -164,7 +175,7 @@ it('executes the transfer upload script and passes indexed headers cleanly in PO
     $source = "{$dir}/payload.bin";
     file_put_contents($source, '0123456789ab');
 
-    $process = new Process(['sh', '-c', view('computer::scripts.transfer-upload')->render()], null, [
+    $process = new Process(['sh', '-c', MachineDriver::TRANSFER_UPLOAD_SCRIPT], null, [
         'PATH' => "{$bin}:".getenv('PATH'),
         'COMPUTER_TRANSFER_URL' => 'https://files.test/upload?sig=1',
         'COMPUTER_TRANSFER_PATH' => $source,
@@ -175,7 +186,6 @@ it('executes the transfer upload script and passes indexed headers cleanly in PO
     $process->run();
 
     expect($process->isSuccessful())->toBeTrue()
-        ->and(trim($process->getOutput()))->toBe('12')
         ->and(explode("\n", rtrim((string) file_get_contents($argsFile), "\n")))->toBe([
             '-fsS',
             '--retry',

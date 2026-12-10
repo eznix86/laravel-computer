@@ -50,15 +50,4 @@ final class Shell
             .($exports === '' ? '' : $exports."\n")
             .$command;
     }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    public static function view(string $name, array $data = []): string
-    {
-        /** @var view-string $view */
-        $view = "computer::scripts.{$name}";
-
-        return view($view, $data)->render();
-    }
 }

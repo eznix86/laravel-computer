@@ -2,6 +2,7 @@
 
 namespace Eznix86\Computer\Hosts;
 
+use Eznix86\Computer\Contracts\DetectsLinks;
 use Eznix86\Computer\Contracts\Host;
 use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
@@ -14,7 +15,7 @@ use phpseclib3\Net\SFTP;
 use phpseclib3\Net\SSH2;
 use RuntimeException;
 
-class SshHost implements Host
+class SshHost implements DetectsLinks, Host
 {
     private const int SFTP_DIRECTORY = 2;
 
@@ -167,7 +168,7 @@ class SshHost implements Host
         throw_if($host === '', ComputerUnavailable::class, 'SSH connection needs a host.');
 
         $connectTimeout = (int) ($this->config['connect_timeout'] ?? 10);
-        $sftp = new SFTP($host, (int) ($this->config['port'] ?? 22), $connectTimeout);
+        $sftp = $this->openSftp($host, (int) ($this->config['port'] ?? 22), $connectTimeout);
         $sftp->disableStatCache();
         $sftp->setTimeout($connectTimeout);
 
@@ -182,6 +183,11 @@ class SshHost implements Host
         throw_unless($sftp->login((string) ($this->config['username'] ?? ''), $this->credential()), ComputerUnavailable::class, "SSH login to [{$host}] failed.");
 
         return $this->connection = $sftp;
+    }
+
+    protected function openSftp(string $host, int $port, int $timeout): SFTP
+    {
+        return new SFTP($host, $port, $timeout);
     }
 
     private function verifyHostKey(SFTP $sftp, string $host): void

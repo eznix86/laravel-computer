@@ -38,9 +38,7 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
      */
     public function manifest(): array
     {
-        $sizeLimit = array_key_exists('empty_dir_size', $this->config)
-            ? $this->config['empty_dir_size']
-            : ($this->config['disk'] ?? '1Gi');
+        $sizeLimit = $this->config['empty_dir_size'] ?? null;
 
         $spec = [
             'restartPolicy' => 'Always',
@@ -113,7 +111,11 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
 
     protected function resume(): void
     {
-        if (in_array($this->podPhase(), ['Failed', 'Succeeded'], true)) {
+        $phase = $this->podPhase();
+
+        throw_if($phase === 'Failed', ComputerUnavailable::class, "Pod [{$this->pod()}] failed, so its workspace is lost. Delete the computer to start again.");
+
+        if ($phase === 'Succeeded') {
             $this->remove();
             $this->provision();
 

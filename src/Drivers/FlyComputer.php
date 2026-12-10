@@ -268,7 +268,10 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
     private function discardVolume(?string $volume): void
     {
         if ($volume !== null) {
-            rescue(fn () => $this->ensureOk($this->api()->delete($this->appPath("volumes/{$volume}")), 'delete volume'), report: false);
+            try {
+                $this->ensureOk($this->api()->delete($this->appPath("volumes/{$volume}")), 'delete volume');
+            } catch (Throwable) {
+            }
         }
     }
 

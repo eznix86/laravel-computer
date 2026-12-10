@@ -264,6 +264,17 @@ it('leaves an account key it did not add', function (): void {
     expect($this->do->keys)->toHaveCount(1);
 });
 
+it('removes a key that an earlier version named laravel-computer and the fingerprint', function (): void {
+    $fingerprint = $this->privateKey->getPublicKey()->getFingerprint('md5');
+    $this->do->keys = [$fingerprint => ['fingerprint' => $fingerprint, 'name' => "laravel-computer {$fingerprint}"]];
+    $computer = Computer::on('do', 'life');
+    $computer->start();
+
+    $computer->destroy();
+
+    expect($this->do->keys)->toBe([]);
+});
+
 it('updates the existing firewall when ssh_from changed', function (): void {
     Computer::on('do', 'a')->exec('ls');
     config()->set('computer.computers.do.ssh_from', ['198.51.100.9/32']);

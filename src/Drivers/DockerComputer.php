@@ -51,11 +51,10 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $pidsLimit = array_key_exists('pids_limit', $this->config) ? $this->config['pids_limit'] : 256;
         $capDrop = array_key_exists('cap_drop', $this->config) ? $this->config['cap_drop'] : ['ALL'];
-        $capDropArgs = collect(Arr::wrap($capDrop))
-            ->filter(filled(...))
-            ->map(fn (mixed $cap): string => "--cap-drop={$cap}")
-            ->values()
-            ->all();
+        $capDropArgs = array_map(
+            fn (mixed $cap): string => "--cap-drop={$cap}",
+            array_values(array_filter(Arr::wrap($capDrop), filled(...))),
+        );
 
         $this->docker([
             'run', '-d',

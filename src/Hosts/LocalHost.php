@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Eznix86\Computer\Hosts;
 
+use Eznix86\Computer\Contracts\DetectsLinks;
 use Eznix86\Computer\Contracts\Host;
 use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
@@ -12,7 +13,7 @@ use Illuminate\Support\Facades\File;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
-class LocalHost implements Host
+class LocalHost implements DetectsLinks, Host
 {
     public function run(array $command, ?string $input = null, int $timeout = 60): ProcessResult
     {

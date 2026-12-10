@@ -3,8 +3,12 @@
 namespace Eznix86\Computer\Tests\Fixtures;
 
 use Eznix86\Computer\Data\ProcessResult;
-use Eznix86\Computer\Drivers\MachineDriver;
 use Eznix86\Computer\Support\Shell;
+use FilesystemIterator;
+use Illuminate\Support\Facades\File;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use Symfony\Component\Process\Process;
 
 class FakeMachine
 {
@@ -50,15 +54,7 @@ class FakeMachine
         }
 
         if ($argv[0] === 'sh' && $argv[1] === '-c') {
-            return match ($argv[2]) {
-                view('computer::scripts.machine.write')->render() => $this->write($argv[4], base64_decode(substr((string) $input, 0, (int) $argv[5])), (int) $argv[6]),
-                view('computer::scripts.machine.list')->render() => $this->list($argv[4]),
-                MachineDriver::EXISTS_SCRIPT => new ProcessResult('', '', $this->exists($argv[4]) ? 0 : 1),
-                view('computer::scripts.machine.append')->render() => $this->write($argv[4], ($this->files[$argv[4]] ?? '').base64_decode(substr((string) $input, 0, (int) $argv[5]))),
-                view('computer::scripts.machine.commit')->render() => $this->commit($argv[4], (int) $argv[5], $argv[6]),
-                view('computer::scripts.machine.size')->render() => isset($this->files[$argv[4]]) ? new ProcessResult(strlen($this->files[$argv[4]])."\n", '', 0) : new ProcessResult('', '', 1),
-                view('computer::scripts.machine.chunk')->render() => new ProcessResult(chunk_split(base64_encode(substr($this->files[$argv[4]], (int) $argv[5] - 1, (int) $argv[6])), 76, "\n"), '', 0),
-            };
+            return $this->runScript($argv[2], array_slice($argv, 4), $input);
         }
 
         if ($argv[0] === 'sh' && $argv[1] === '-lc' && $argv[2] === Shell::FROM_STDIN) {
@@ -77,57 +73,50 @@ class FakeMachine
         return new ProcessResult('', 'unknown command: '.implode(' ', $argv), 127);
     }
 
-    private function commit(string $part, int $expected, string $path): ProcessResult
+    /**
+     * @param  list<string>  $arguments
+     */
+    private function runScript(string $script, array $arguments, ?string $input): ProcessResult
     {
-        $contents = $this->files[$part] ?? '';
-        unset($this->files[$part]);
+        $sandbox = sys_get_temp_dir().'/fake-machine-'.bin2hex(random_bytes(6));
+        $this->materialize($sandbox);
 
-        return $this->write($path, $contents, $expected);
+        $paths = array_map(fn (string $argument): string => str_starts_with($argument, '/') ? $sandbox.$argument : $argument, $arguments);
+        $process = new Process(['sh', '-c', $script, 'sh', ...$paths], null, null, $input);
+        $process->run();
+
+        $this->collect($sandbox);
+        File::deleteDirectory($sandbox);
+
+        return new ProcessResult($process->getOutput(), $process->getErrorOutput(), (int) $process->getExitCode());
     }
 
-    private function write(string $path, string $contents, ?int $expected = null): ProcessResult
+    private function materialize(string $sandbox): void
     {
-        if ($expected !== null && strlen($contents) !== $expected) {
-            return new ProcessResult('', '', 1);
+        foreach (array_keys($this->directories) as $directory) {
+            File::ensureDirectoryExists($sandbox.$directory);
         }
 
-        for ($dir = dirname($path); $dir !== '/' && $dir !== '.'; $dir = dirname($dir)) {
-            $this->directories[$dir] = true;
+        foreach ($this->files as $path => $contents) {
+            File::ensureDirectoryExists(dirname($sandbox.$path));
+            file_put_contents($sandbox.$path, $contents);
         }
-
-        $this->files[$path] = $contents;
-
-        return new ProcessResult('', '', 0);
     }
 
-    private function list(string $path): ProcessResult
+    private function collect(string $sandbox): void
     {
-        if (! isset($this->directories[$path])) {
-            return new ProcessResult('', '', 2);
-        }
+        $this->files = [];
+        $this->directories = [$this->root => true];
 
-        $lines = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sandbox, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $entry) {
+            $path = substr($entry->getPathname(), strlen($sandbox));
 
-        foreach (array_keys($this->directories) as $dir) {
-            if ($dir !== $path && dirname($dir) === $path) {
-                $lines[basename($dir)] = "d\t0\t".basename($dir);
+            if ($entry->isDir()) {
+                $this->directories[$path] = true;
+            } else {
+                $this->files[$path] = (string) file_get_contents($entry->getPathname());
             }
         }
-
-        foreach ($this->files as $file => $contents) {
-            if (dirname($file) === $path) {
-                $lines[basename($file)] = "f\t".strlen($contents)."\t".basename($file);
-            }
-        }
-
-        ksort($lines);
-
-        return new ProcessResult(implode("\0", $lines).($lines === [] ? '' : "\0"), '', 0);
-    }
-
-    private function exists(string $path): bool
-    {
-        return isset($this->files[$path]) || isset($this->directories[$path]);
     }
 
     private function delete(string $path): void

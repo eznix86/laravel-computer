@@ -66,7 +66,9 @@ final class ComputerTools
         $enabled = array_values((array) config('computer.tools.enabled', array_keys(self::TOOLS)));
         $names = $only ?? $enabled;
 
-        if ($unknown = array_diff($names, $enabled)) {
+        $unknown = array_diff($names, $enabled);
+
+        if ($unknown !== []) {
             throw new ComputerException('Tools ['.implode(', ', $unknown).'] are not enabled in computer.tools.enabled.');
         }
 

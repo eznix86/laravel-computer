@@ -16,6 +16,51 @@ use Illuminate\Support\Str;
 
 abstract class MachineDriver extends Driver implements Disposable
 {
+    public const string WRITE_SCRIPT = <<<'SH'
+        mkdir -p "$(dirname "$1")" || exit 1
+        head -c "$2" | base64 -d > "$1" || exit 1
+        [ "$(wc -c < "$1" | tr -d " ")" = "$3" ]
+        SH;
+
+    public const string LIST_SCRIPT = <<<'SH'
+        [ -d "$1" ] || exit 2
+
+        for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+            [ -e "$f" ] || [ -L "$f" ] || continue
+            n=${f##*/}
+            if [ -d "$f" ]; then
+                printf "d\t0\t%s\0" "$n"
+            elif [ -f "$f" ]; then
+                printf "f\t%s\t%s\0" "$(wc -c < "$f" 2>/dev/null | tr -d " ")" "$n"
+            else
+                printf "f\t0\t%s\0" "$n"
+            fi
+        done
+        SH;
+
+    public const string APPEND_SCRIPT = <<<'SH'
+        mkdir -p "$(dirname "$1")" || exit 1
+        head -c "$2" | base64 -d >> "$1"
+        SH;
+
+    public const string COMMIT_SCRIPT = <<<'SH'
+        if [ "$(wc -c < "$1" | tr -d " ")" = "$2" ]; then
+            mv -f "$1" "$3"
+        else
+            rm -f "$1"
+            exit 1
+        fi
+        SH;
+
+    public const string SIZE_SCRIPT = <<<'SH'
+        [ -f "$1" ] || exit 1
+        wc -c < "$1" | tr -d " "
+        SH;
+
+    public const string CHUNK_SCRIPT = <<<'SH'
+        tail -c +"$2" "$1" | head -c "$3" | base64
+        SH;
+
     public const string EXISTS_SCRIPT = '[ -e "$1" ] || [ -L "$1" ]';
 
     protected bool $ready = false;
@@ -75,7 +120,7 @@ abstract class MachineDriver extends Driver implements Disposable
 
         $encoded = base64_encode($contents);
         $result = $this->inMachine(
-            ['sh', '-c', $this->script('write'), 'sh', $this->machinePath($path), (string) strlen($encoded), (string) strlen($contents)],
+            ['sh', '-c', self::WRITE_SCRIPT, 'sh', $this->machinePath($path), (string) strlen($encoded), (string) strlen($contents)],
             $encoded,
         );
 
@@ -94,12 +139,12 @@ abstract class MachineDriver extends Driver implements Disposable
 
         foreach (str_split($contents, $chunk) as $piece) {
             $encoded = base64_encode($piece);
-            $result = $this->inMachine(['sh', '-c', $this->script('append'), 'sh', $part, (string) strlen($encoded)], $encoded);
+            $result = $this->inMachine(['sh', '-c', self::APPEND_SCRIPT, 'sh', $part, (string) strlen($encoded)], $encoded);
 
             throw_unless($result->successful(), ComputerException::class, $this->writeFailure($path, $result));
         }
 
-        $result = $this->inMachine(['sh', '-c', $this->script('commit'), 'sh', $part, (string) strlen($contents), $this->machinePath($path)]);
+        $result = $this->inMachine(['sh', '-c', self::COMMIT_SCRIPT, 'sh', $part, (string) strlen($contents), $this->machinePath($path)]);
 
         throw_unless($result->successful(), ComputerException::class, $this->writeFailure($path, $result, 'the size on the computer does not match'));
     }
@@ -113,7 +158,7 @@ abstract class MachineDriver extends Driver implements Disposable
 
     private function readInChunks(string $path, int $chunk): string
     {
-        $size = $this->inMachine(['sh', '-c', $this->script('size'), 'sh', $this->machinePath($path)]);
+        $size = $this->inMachine(['sh', '-c', self::SIZE_SCRIPT, 'sh', $this->machinePath($path)]);
 
         throw_unless($size->successful(), ComputerException::class, "File [{$path}] does not exist.");
 
@@ -121,7 +166,7 @@ abstract class MachineDriver extends Driver implements Disposable
         $contents = '';
 
         for ($offset = 0; $offset < $expected; $offset += $chunk) {
-            $result = $this->inMachine(['sh', '-c', $this->script('chunk'), 'sh', $this->machinePath($path), (string) ($offset + 1), (string) $chunk]);
+            $result = $this->inMachine(['sh', '-c', self::CHUNK_SCRIPT, 'sh', $this->machinePath($path), (string) ($offset + 1), (string) $chunk]);
 
             throw_unless($result->successful(), ComputerException::class, "Could not read [{$path}]: ".trim($result->stderr));
 
@@ -139,22 +184,21 @@ abstract class MachineDriver extends Driver implements Disposable
 
     protected function listDirectory(string $path): array
     {
-        $result = $this->inMachine(['sh', '-c', $this->script('list'), 'sh', $this->machinePath($path)]);
+        $result = $this->inMachine(['sh', '-c', self::LIST_SCRIPT, 'sh', $this->machinePath($path)]);
 
         throw_unless($result->successful(), ComputerException::class, "Directory [{$path}] does not exist.");
 
-        return collect(explode("\0", $result->stdout))
-            ->filter(fn (string $record): bool => $record !== '')
-            ->map(function (string $record) use ($path): FileEntry {
-                [$type, $size, $name] = explode("\t", $record, 3);
-                $relative = $this->joinPath($path, $name);
+        $entries = [];
 
-                return $type === 'd'
-                    ? new FileEntry($relative, FileEntry::DIRECTORY)
-                    : new FileEntry($relative, FileEntry::FILE, (int) $size);
-            })
-            ->values()
-            ->all();
+        foreach (array_filter(explode("\0", $result->stdout), fn (string $record): bool => $record !== '') as $record) {
+            [$type, $size, $name] = explode("\t", $record, 3);
+            $relative = $this->joinPath($path, $name);
+            $entries[] = $type === 'd'
+                ? new FileEntry($relative, FileEntry::DIRECTORY)
+                : new FileEntry($relative, FileEntry::FILE, (int) $size);
+        }
+
+        return $entries;
     }
 
     protected function pathExists(string $path): bool
@@ -232,10 +276,5 @@ abstract class MachineDriver extends Driver implements Disposable
         $name = 'computer-'.NameNormalizer::normalize($this->key ?? 'inline').'-'.$this->instance();
 
         return strlen($name) <= 63 ? $name : 'computer-'.substr(sha1($name), 0, 20);
-    }
-
-    private function script(string $name): string
-    {
-        return Shell::view("machine.{$name}");
     }
 }

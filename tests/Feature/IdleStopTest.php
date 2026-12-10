@@ -221,14 +221,13 @@ it('does not mark a computer as used when an operation throws before succeeding'
     Queue::assertNothingPushed();
 });
 
-it('does not stop a computer when the last_used cache entry was evicted', function (): void {
+it('stops a computer when the last_used cache entry was evicted', function (): void {
     Computer::on('docker', 'team-1')->exec('ls');
     Cache::forget(LAST_USED);
 
     $this->travel(300)->seconds();
     runIdleJob();
 
-    expect($this->docker->containers['computer-docker-team-1'])->toBe('running')
+    expect($this->docker->containers['computer-docker-team-1'])->toBe('exited')
         ->and(Cache::has(ARMED))->toBeFalse();
-    Queue::assertPushed(StopIdleComputer::class, 1);
 });

@@ -12,11 +12,11 @@ use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
-use Eznix86\Computer\Support\Shell;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Throwable;
 
 class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
@@ -28,6 +28,20 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public const string DEFAULT_ROOT = '/home/sprite';
 
     public const array RUNTIMES = ['default', 'dev', 'dedicated'];
+
+    public const string WRAPPER = <<<'SH'
+        base=$1
+        timeout=$2
+        shift 2
+
+        input=/dev/null
+        if [ -f "$base.in" ]; then
+            input="$base.in"
+        fi
+
+        timeout -s KILL "$timeout" "$@" < "$input" > "$base.out" 2> "$base.err"
+        echo $? > "$base.code"
+        SH;
 
     /**
      * @param  array<string, mixed>  $config
@@ -252,7 +266,10 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     private function cleanup(string $base): void
     {
-        rescue(fn () => $this->api(15)->delete($this->spritePath('fs/delete'), ['path' => "{$base}.*"]), report: false);
+        try {
+            $this->api(15)->delete($this->spritePath('fs/delete'), ['path' => "{$base}.*"]);
+        } catch (Throwable) {
+        }
     }
 
     /**
@@ -260,7 +277,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function commandQuery(array $command, string $base, int $timeout): string
     {
-        $argv = ['sh', '-c', Shell::view('sprites-wrapper'), 'sh', $base, (string) max($timeout, 1), ...$command];
+        $argv = ['sh', '-c', self::WRAPPER, 'sh', $base, (string) max($timeout, 1), ...$command];
 
         return implode('&', array_map(fn (string $arg): string => 'cmd='.rawurlencode($arg), $argv));
     }

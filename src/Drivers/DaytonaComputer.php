@@ -18,6 +18,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Throwable;
 
 class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
@@ -31,6 +32,8 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public const string SDK_VERSION = '0.170.0';
 
     public const int WAIT_ATTEMPTS = 300;
+
+    private const int POLL_SERVER_ERRORS = 3;
 
     private const array PENDING = ['creating', 'restoring', 'starting', 'stopping', 'pending_build', 'building_snapshot', 'pulling_snapshot', 'archiving', 'resizing', 'snapshotting', 'forking', 'pausing', 'resuming'];
 
@@ -229,9 +232,19 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $path = "/process/session/{$session}/command/{$started->json('cmdId')}";
         $deadline = microtime(true) + $timeout;
 
+        $serverErrors = 0;
+
         for ($attempt = 0; $attempt < max(1, $timeout * 4); $attempt++) {
             $poll = $toolbox->get($path);
+
+            if ($poll->serverError() && ++$serverErrors <= self::POLL_SERVER_ERRORS) {
+                Sleep::for(250)->milliseconds();
+
+                continue;
+            }
+
             $this->ensureOk($poll, 'poll command');
+            $serverErrors = 0;
 
             $exitCode = $poll->json('exitCode');
 
@@ -276,14 +289,15 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     private function cleanUp(string $session, ?string $folder): void
     {
-        rescue(function () use ($session, $folder): void {
+        try {
             $toolbox = $this->toolboxClient();
             $toolbox->delete("/process/session/{$session}");
 
             if ($folder !== null) {
                 $toolbox->delete('/files?'.http_build_query(['path' => $folder, 'recursive' => 'true']));
             }
-        }, report: false);
+        } catch (Throwable) {
+        }
     }
 
     /**

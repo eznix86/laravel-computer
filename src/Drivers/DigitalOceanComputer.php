@@ -266,7 +266,10 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $this->cached = null;
         $this->connection = null;
 
-        rescue(fn () => $this->api()->delete("/droplets/{$id}"), report: false);
+        try {
+            $this->api()->delete("/droplets/{$id}");
+        } catch (Throwable) {
+        }
     }
 
     private function removeSshKey(): void
@@ -274,7 +277,9 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $fingerprint = (string) $this->publicKey()->getFingerprint('md5');
         $response = $this->api()->get("/account/keys/{$fingerprint}");
 
-        if ($response->successful() && (string) $response->json('ssh_key.name') === $this->sshKeyName($fingerprint)) {
+        $name = (string) $response->json('ssh_key.name');
+
+        if ($response->successful() && in_array($name, [$this->sshKeyName($fingerprint), "laravel-computer {$fingerprint}"], true)) {
             $this->ensureOk($this->api()->delete("/account/keys/{$fingerprint}"), 'delete ssh key');
         }
     }

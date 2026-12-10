@@ -130,7 +130,8 @@ class ComputerFake
     public function assertWritten(string $path, ?string $contents = null): void
     {
         $normalized = PathGuard::file($path);
-        $matched = collect($this->written)->contains(
+        $matched = array_any(
+            $this->written,
             fn (array $write): bool => $write['path'] === $normalized && ($contents === null || $write['contents'] === $contents),
         );
 
@@ -140,7 +141,7 @@ class ComputerFake
     public function assertNotWritten(string $path): void
     {
         Assert::assertFalse(
-            collect($this->written)->contains('path', PathGuard::file($path)),
+            in_array(PathGuard::file($path), array_column($this->written, 'path'), true),
             "The file [{$path}] was written.",
         );
     }
@@ -148,7 +149,7 @@ class ComputerFake
     public function assertDeleted(string $path): void
     {
         Assert::assertTrue(
-            collect($this->deleted)->contains('path', PathGuard::file($path)),
+            in_array(PathGuard::file($path), array_column($this->deleted, 'path'), true),
             "The path [{$path}] was not deleted.",
         );
     }

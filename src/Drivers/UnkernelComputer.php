@@ -141,13 +141,29 @@ class UnkernelComputer extends Driver implements Diagnosable, Disposable
     private function script(string $command, string $cwd, array $env): string
     {
         $guest = self::GUEST_ROOT;
+        $control = $guest.'/'.self::CONTROL;
+        $exports = Shell::exports($env);
 
-        return Shell::view('unkernel-run', [
-            'guest' => $guest,
-            'control' => $guest.'/'.self::CONTROL,
-            'directory' => Shell::quote(PathGuard::join($guest, $cwd)),
-            'exports' => Shell::exports($env),
-            'command' => $command,
+        return implode("\n", [
+            'cd '.Shell::quote(PathGuard::join($guest, $cwd))." 2> {$control}/err || {",
+            "    echo 1 > {$control}/code",
+            "    echo . > {$control}/cwd",
+            '    exit 0',
+            '}',
+            ...($exports === '' ? [] : [$exports]),
+            '__computer_exit() {',
+            '    __c=$?',
+            "    echo \"\$__c\" > {$control}/code",
+            '    __p=$(pwd)',
+            '    case "$__p" in',
+            "        {$guest}) echo . ;;",
+            "        {$guest}/*) echo \"\${__p#{$guest}/}\" ;;",
+            '        *) echo . ;;',
+            "    esac > {$control}/cwd",
+            '}',
+            'trap __computer_exit EXIT',
+            "exec > {$control}/out 2> {$control}/err < /dev/null",
+            $command,
         ]);
     }
 

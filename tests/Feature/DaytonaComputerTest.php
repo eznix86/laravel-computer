@@ -546,16 +546,37 @@ it('does not mark the sandbox ready or re-enter boot when creating the root fold
     expect($this->daytona->calls[0])->toBe('GET /api/sandbox/computer-daytona-team-1');
 });
 
-it('fails immediately when polling a command returns an HTTP error instead of spinning until timeout', function (): void {
+it('fails at once when polling a command returns a client error', function (): void {
     $computer = daytona();
     $computer->start();
 
-    $this->daytona->failPollWith = 500;
+    $this->daytona->failPollWith = 403;
 
     expect(fn (): ExecResult => $computer->exec('ls', new ExecOptions(timeout: 5)))
-        ->toThrow(ComputerUnavailable::class, 'Daytona poll command failed (500)');
+        ->toThrow(ComputerUnavailable::class, 'Daytona poll command failed (403)');
 
     Sleep::assertNeverSlept();
+});
+
+it('keeps polling through three server errors in a row', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->failPollWith = 503;
+    $this->daytona->failPollTimes = 3;
+
+    expect($computer->exec('ls', new ExecOptions(timeout: 5))->exitCode)->toBe(0);
+});
+
+it('fails on the fourth server error in a row while polling a command', function (): void {
+    $computer = daytona();
+    $computer->start();
+
+    $this->daytona->failPollWith = 503;
+    $this->daytona->failPollTimes = 4;
+
+    expect(fn (): ExecResult => $computer->exec('ls', new ExecOptions(timeout: 5)))
+        ->toThrow(ComputerUnavailable::class, 'Daytona poll command failed (503)');
 });
 
 it('preserves the original exec error when cleanup throws any Throwable', function (): void {

@@ -10,8 +10,14 @@ use Eznix86\Computer\Facades\Computer;
 use Eznix86\Computer\Hosts\SshConnector;
 use Eznix86\Computer\Hosts\SshHost;
 use Eznix86\Computer\Tests\Factories\ComputerConfigFactory;
+use Eznix86\Computer\Tests\Fixtures\FakeSftp;
+use Eznix86\Computer\Tests\Fixtures\SftpSshHost;
 use Illuminate\Support\Facades\Log;
-use phpseclib3\Net\SFTP;
+
+function sftpHost(FakeSftp $sftp): SftpSshHost
+{
+    return new SftpSshHost(['host' => 'example.test', 'username' => 'root', 'password' => 'x'], $sftp);
+}
 
 beforeEach(function (): void {
     $this->connector = app(SshConnector::class);
@@ -121,91 +127,85 @@ it('refuses dangling symlinks on an SSH host', function (): void {
 
 it('warns once per unpinned SSH host instead of once globally', function (): void {
     Log::spy();
-    $sftp = Mockery::mock(SFTP::class);
-    $sftp->shouldReceive('getServerPublicHostKey')->andReturn('ssh-ed25519 AAAA');
 
-    $host = new SshHost(['host' => 'alpha.test', 'username' => 'root', 'password' => 'x']);
-    $verify = fn (string $name) => $this->verifyHostKey($sftp, $name);
-
-    $verify->call($host, 'alpha.test');
-    $verify->call($host, 'alpha.test');
-    $verify->call($host, 'beta.test');
+    foreach (['alpha.test', 'alpha.test', 'beta.test'] as $name) {
+        new SftpSshHost(['host' => $name, 'username' => 'root', 'password' => 'x'], new FakeSftp)->run(['true']);
+    }
 
     Log::shouldHaveReceived('warning')->with("SSH host [alpha.test] is not pinned. Set a 'fingerprint' to verify its host key.")->once();
     Log::shouldHaveReceived('warning')->with("SSH host [beta.test] is not pinned. Set a 'fingerprint' to verify its host key.")->once();
 });
 
-it('disconnects on timeout and never turns a missing exit status into exit code 0', function (): void {
-    $timeoutSftp = Mockery::mock(SFTP::class);
-    $timeoutSftp->shouldReceive('isConnected')->andReturn(true);
-    $timeoutSftp->shouldReceive('setTimeout')->once()->with(5);
-    $timeoutSftp->shouldReceive('enableQuietMode')->once();
-    $timeoutSftp->shouldReceive('exec')->once()->andReturn('partial');
-    $timeoutSftp->shouldReceive('getStdError')->once()->andReturn('');
-    $timeoutSftp->shouldReceive('isTimeout')->once()->andReturn(true);
-    $timeoutSftp->shouldReceive('disconnect')->once();
+it('returns exit code 124 when a command times out', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->timesOut = true;
 
-    $host = new SshHost(['host' => 'example.test', 'username' => 'root', 'password' => 'x']);
-    (fn () => $this->connection = $timeoutSftp)->call($host);
+    $result = sftpHost($sftp)->run(['sleep', '10'], timeout: 5);
 
-    $timedOut = $host->run(['sleep', '10'], timeout: 5);
-
-    expect($timedOut->timedOut)->toBeTrue()
-        ->and($timedOut->exitCode)->toBe(124)
-        ->and((fn (): ?SFTP => $this->connection)->call($host))->toBeNull();
-
-    $unknownExitSftp = Mockery::mock(SFTP::class);
-    $unknownExitSftp->shouldReceive('isConnected')->andReturn(true);
-    $unknownExitSftp->shouldReceive('setTimeout')->once();
-    $unknownExitSftp->shouldReceive('enableQuietMode')->once();
-    $unknownExitSftp->shouldReceive('exec')->once()->andReturn('');
-    $unknownExitSftp->shouldReceive('getStdError')->once()->andReturn('err');
-    $unknownExitSftp->shouldReceive('isTimeout')->once()->andReturn(false);
-    $unknownExitSftp->shouldReceive('getExitStatus')->once()->andReturn(false);
-
-    (fn () => $this->connection = $unknownExitSftp)->call($host);
-
-    expect($host->run(['false'])->exitCode)->toBe(1);
-
-    $droppedSftp = Mockery::mock(SFTP::class);
-    $droppedSftp->shouldReceive('isConnected')->andReturn(true, false);
-    $droppedSftp->shouldReceive('setTimeout')->once();
-    $droppedSftp->shouldReceive('enableQuietMode')->once();
-    $droppedSftp->shouldReceive('exec')->once()->andReturn('');
-    $droppedSftp->shouldReceive('getStdError')->once()->andReturn('');
-    $droppedSftp->shouldReceive('isTimeout')->once()->andReturn(false);
-    $droppedSftp->shouldReceive('getExitStatus')->once()->andReturn(false);
-
-    (fn () => $this->connection = $droppedSftp)->call($host);
-
-    expect(fn (): ProcessResult => $host->run(['true']))->toThrow(ComputerUnavailable::class)
-        ->and((fn (): ?SFTP => $this->connection)->call($host))->toBeNull();
+    expect($result->timedOut)->toBeTrue()
+        ->and($result->exitCode)->toBe(124)
+        ->and($sftp->lastTimeout)->toBe(5);
 });
 
-it('throws when SFTP delete fails and classifies symlinked directories in list', function (): void {
-    $sftp = Mockery::mock(SFTP::class);
-    $sftp->shouldReceive('isConnected')->andReturn(true);
-    $sftp->shouldReceive('file_exists')->with('/tmp/locked')->andReturn(true);
-    $sftp->shouldReceive('delete')->with('/tmp/locked', true)->andReturn(false);
-    $sftp->shouldReceive('is_link')->with('/tmp/link')->andReturn(true);
-    $sftp->shouldReceive('rawlist')->with('/tmp')->andReturn([
+it('disconnects and reconnects after a command times out', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->timesOut = true;
+    $host = sftpHost($sftp);
+
+    $host->run(['sleep', '10']);
+
+    expect($sftp->disconnects)->toBe(1);
+
+    $sftp->timesOut = false;
+    $host->run(['true']);
+
+    expect($host->opened)->toBe(2);
+});
+
+it('never turns a missing exit status into exit code 0', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->status = false;
+
+    expect(sftpHost($sftp)->run(['false'])->exitCode)->toBe(1);
+});
+
+it('reports a connection that dropped before the exit status as unavailable', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->status = false;
+    $sftp->dropsOnExec = true;
+
+    expect(fn (): ProcessResult => sftpHost($sftp)->run(['true']))->toThrow(ComputerUnavailable::class);
+});
+
+it('throws when SFTP delete fails', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->existing = ['/tmp/locked'];
+    $sftp->deleteSucceeds = false;
+
+    expect(fn () => sftpHost($sftp)->delete('/tmp/locked'))->toThrow(ComputerException::class, 'Could not delete [/tmp/locked] over SFTP.');
+});
+
+it('detects a symlink over SFTP', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->links = ['/tmp/link'];
+    $host = sftpHost($sftp);
+
+    expect($host->isLink('/tmp/link'))->toBeTrue()
+        ->and($host->isLink('/tmp/file'))->toBeFalse();
+});
+
+it('lists a symlink to a directory as a directory and a symlink to a file as a file', function (): void {
+    $sftp = new FakeSftp;
+    $sftp->directories = ['/tmp/dir-link'];
+    $sftp->listing['/tmp'] = [
         '.' => ['type' => 2],
         '..' => ['type' => 2],
         'dir-link' => ['type' => 3, 'size' => 10],
         'file-link' => ['type' => 3, 'size' => 20],
+    ];
+
+    expect(sftpHost($sftp)->list('/tmp'))->toEqual([
+        new FileEntry('dir-link', FileEntry::DIRECTORY),
+        new FileEntry('file-link', FileEntry::FILE, 20),
     ]);
-    $sftp->shouldReceive('is_dir')->with('/tmp/dir-link')->andReturn(true);
-    $sftp->shouldReceive('is_dir')->with('/tmp/file-link')->andReturn(false);
-
-    $host = new SshHost(['host' => 'example.test', 'username' => 'root', 'password' => 'x']);
-    (fn () => $this->connection = $sftp)->call($host);
-
-    expect($host->isLink('/tmp/link'))->toBeTrue()
-        ->and(fn () => $host->delete('/tmp/locked'))->toThrow(ComputerException::class, 'Could not delete [/tmp/locked] over SFTP.');
-
-    $entries = $host->list('/tmp');
-
-    expect($entries)->toHaveCount(2)
-        ->and($entries[0])->toEqual(new FileEntry('dir-link', FileEntry::DIRECTORY))
-        ->and($entries[1])->toEqual(new FileEntry('file-link', FileEntry::FILE, 20));
 });

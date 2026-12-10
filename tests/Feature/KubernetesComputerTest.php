@@ -34,7 +34,6 @@ it('creates a labelled pod per name and waits for it', function (): void {
             'allowPrivilegeEscalation' => false,
             'capabilities' => ['drop' => ['ALL']],
         ])
-        ->and($manifest['spec']['volumes'][0]['emptyDir'])->toBe(['sizeLimit' => '1Gi'])
         ->and($manifest['spec']['automountServiceAccountToken'])->toBeFalse()
         ->and($commands[2])->toBe(['kubectl', '--kubeconfig', '/etc/kube/config', '-n', 'computers', 'apply', '-f', '-'])
         ->and($commands[3])->toBe(['kubectl', '--kubeconfig', '/etc/kube/config', '-n', 'computers', 'wait', '--for=condition=Ready', 'pod/computer-kubernetes-team-1', '--timeout=120s']);
@@ -119,12 +118,27 @@ it('throws when kubectl get fails with an auth or cluster error instead of repor
     Computer::on('kubernetes')->status();
 })->throws(ComputerUnavailable::class, 'Error from server (Forbidden)');
 
-it('recreates a pod in Failed or Succeeded phase instead of waiting on it', function (string $phase): void {
-    $this->kubectl->pods['computer-kubernetes-default'] = $phase;
+it('recreates a pod in Succeeded phase instead of waiting on it', function (): void {
+    $this->kubectl->pods['computer-kubernetes-default'] = 'Succeeded';
 
     Computer::on('kubernetes')->exec('ls');
 
     expect($this->kubectl->manifests)->toHaveKey('computer-kubernetes-default')
         ->and($this->kubectl->pods['computer-kubernetes-default'])->toBe('Running')
         ->and($this->host->commands())->toContain(['kubectl', '--kubeconfig', '/etc/kube/config', '-n', 'computers', 'delete', 'pod', 'computer-kubernetes-default', '--ignore-not-found', '--grace-period=1']);
-})->with(['Failed', 'Succeeded']);
+});
+
+it('throws instead of recreating a pod in Failed phase', function (): void {
+    $this->kubectl->pods['computer-kubernetes-default'] = 'Failed';
+
+    expect(fn () => Computer::on('kubernetes')->exec('ls'))->toThrow(ComputerUnavailable::class, 'failed')
+        ->and($this->kubectl->manifests)->not->toHaveKey('computer-kubernetes-default');
+});
+
+it('sets no emptyDir sizeLimit unless empty_dir_size is configured', function (): void {
+    config()->set('computer.computers.kubernetes.disk', '10Gi');
+
+    Computer::on('kubernetes', 'plain')->exec('ls');
+
+    expect($this->kubectl->manifests['computer-kubernetes-plain']['spec']['volumes'][0]['emptyDir'])->toBeEmpty();
+});

@@ -55,6 +55,8 @@ class FakeDaytonaApi
 
     public ?int $failPollWith = null;
 
+    public int $failPollTimes = PHP_INT_MAX;
+
     public bool $failRootFolder = false;
 
     public ?Closure $intercept = null;
@@ -296,7 +298,7 @@ class FakeDaytonaApi
             return Http::response(['message' => 'command not found'], 404);
         }
 
-        if (! $logs && $this->failPollWith !== null) {
+        if (! $logs && $this->failPollWith !== null && $this->failPollTimes-- > 0) {
             return Http::response(['message' => 'poll failed'], $this->failPollWith);
         }
 

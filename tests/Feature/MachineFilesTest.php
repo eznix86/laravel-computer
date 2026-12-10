@@ -51,8 +51,8 @@ it('lists, checks and deletes files', function (ComputerContract $computer): voi
     $computer->write('.env', 'X=1');
 
     expect(array_map(fn (FileEntry $e): array => [$e->path, $e->type, $e->size], $computer->list()))->toBe([
-        ['.env', 'file', 3],
         ['src', 'directory', null],
+        ['.env', 'file', 3],
     ])->and(array_map(fn (FileEntry $e): string => $e->path, $computer->list('src')))->toBe(['src/a.php', 'src/b.php'])
         ->and($computer->exists('src/b.php'))->toBeTrue();
 
@@ -67,14 +67,15 @@ it('keeps paths inside the root', function (ComputerContract $computer): void {
     $computer->read('../../etc/shadow');
 })->with('machines')->throws(InvalidPath::class);
 
-it('reads an exact byte count and checks the size, because a pod exec can see end of input early', function (ComputerContract $computer): void {
-    $computer->write('a.txt', 'hello');
-    $writeScript = view('computer::scripts.machine.write')->render();
+it('refuses a write whose size does not match the announced size', function (): void {
+    $dir = $this->scratch.'/write-script-'.bin2hex(random_bytes(4));
+    mkdir($dir, 0755, true);
 
-    expect($writeScript)->toContain('head -c "$2"')
-        ->and($writeScript)->toContain('= "$3" ]')
-        ->and($computer->read('a.txt'))->toBe('hello');
-})->with('machines');
+    $process = new Process(['sh', '-c', MachineDriver::WRITE_SCRIPT, 'sh', "{$dir}/a.txt", '8', '99'], null, null, base64_encode('hello'));
+    $process->run();
+
+    expect($process->isSuccessful())->toBeFalse();
+});
 
 it('accepts the absolute paths a model sees in pwd, because they point inside the root', function (Closure $make): void {
     $computer = $make();
@@ -129,11 +130,11 @@ it('throws when a chunked read returns fewer bytes than expected', function (): 
 
         protected function execute(array $command, ?string $input, int $timeout): ProcessResult
         {
-            if ($command[0] === 'sh' && $command[2] === view('computer::scripts.machine.size')->render()) {
+            if ($command[0] === 'sh' && $command[2] === MachineDriver::SIZE_SCRIPT) {
                 return new ProcessResult("10\n", '', 0);
             }
 
-            if ($command[0] === 'sh' && $command[2] === view('computer::scripts.machine.chunk')->render()) {
+            if ($command[0] === 'sh' && $command[2] === MachineDriver::CHUNK_SCRIPT) {
                 return new ProcessResult(base64_encode('ab'), '', 0);
             }
 
@@ -205,7 +206,7 @@ it('lists filenames containing newlines and dangling symlinks cleanly', function
     file_put_contents("{$dir}/line1\nline2.txt", 'abc');
     symlink("{$dir}/does-not-exist", "{$dir}/dangling");
 
-    $process = new Process(['sh', '-c', view('computer::scripts.machine.list')->render(), 'sh', $dir]);
+    $process = new Process(['sh', '-c', MachineDriver::LIST_SCRIPT, 'sh', $dir]);
     $process->run();
 
     expect($process->isSuccessful())->toBeTrue()

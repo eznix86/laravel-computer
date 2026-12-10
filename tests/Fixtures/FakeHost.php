@@ -3,12 +3,13 @@
 namespace Eznix86\Computer\Tests\Fixtures;
 
 use Closure;
+use Eznix86\Computer\Contracts\DetectsLinks;
 use Eznix86\Computer\Contracts\Host;
 use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Exceptions\ComputerException;
 
-class FakeHost implements Host
+class FakeHost implements DetectsLinks, Host
 {
     /** @var array<string, string> */
     public array $files = [];
