@@ -243,7 +243,7 @@ it('returns invalid argument exceptions as error text', function (): void {
         ->and((string) $read->handle(new Request(['path' => 'lines.txt', 'limit' => -1])))->toBe('Error: Parameter [limit] must be an integer greater than 0.');
 });
 
-it('supports enabling and using delete_file tool without changing defaults', function (): void {
+it('deletes a file through the enabled delete_file tool and refuses a path outside the root', function (): void {
     $fake = Computer::fake();
     $computer = Computer::on();
     $computer->write('tmp/old.txt', 'bye');

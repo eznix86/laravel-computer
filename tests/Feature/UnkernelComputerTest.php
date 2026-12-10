@@ -13,6 +13,19 @@ use Eznix86\Computer\Tests\Fixtures\FakeHost;
 use Eznix86\Computer\Tests\Fixtures\FakeUnkernel;
 use Eznix86\Computer\Tests\Fixtures\PlainHost;
 
+function runGuestScript(string $scratch, string $script): string
+{
+    $guest = $scratch.'/unkernel-guest-'.bin2hex(random_bytes(4));
+    mkdir("{$guest}/.computer", 0755, true);
+    mkdir("{$guest}/sub", 0755, true);
+
+    $scriptPath = "{$guest}/.computer/run.sh";
+    file_put_contents($scriptPath, str_replace(UnkernelComputer::GUEST_ROOT, $guest, $script));
+    exec('sh '.escapeshellarg($scriptPath).' 2>/dev/null');
+
+    return $guest;
+}
+
 beforeEach(function (): void {
     $this->host = new FakeHost($this->unkernel = new FakeUnkernel);
     Computer::extendHost('fake', fn () => $this->host);
@@ -203,19 +216,6 @@ it('deletes the script with its env from the host once the run ends, even when t
     expect(fn () => $computer->exec('echo $TOKEN', new ExecOptions(env: ['TOKEN' => 'ghp_secret_value'])))->toThrow(ComputerUnavailable::class)
         ->and($this->host->exists('/srv/computers/demo/.computer/run.sh'))->toBeFalse();
 });
-
-function runGuestScript(string $scratch, string $script): string
-{
-    $guest = $scratch.'/unkernel-guest-'.bin2hex(random_bytes(4));
-    mkdir("{$guest}/.computer", 0755, true);
-    mkdir("{$guest}/sub", 0755, true);
-
-    $scriptPath = "{$guest}/.computer/run.sh";
-    file_put_contents($scriptPath, str_replace(UnkernelComputer::GUEST_ROOT, $guest, $script));
-    exec('sh '.escapeshellarg($scriptPath).' 2>/dev/null');
-
-    return $guest;
-}
 
 it('records exit code, cwd and output when the command calls exit', function (string $command, int $expectedCode, string $expectedCwd, string $expectedStdout): void {
     Computer::on('sandbox', 'demo')->exec($command);

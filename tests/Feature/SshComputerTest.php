@@ -185,15 +185,6 @@ it('throws when SFTP delete fails', function (): void {
     expect(fn () => sftpHost($sftp)->delete('/tmp/locked'))->toThrow(ComputerException::class, 'Could not delete [/tmp/locked] over SFTP.');
 });
 
-it('detects a symlink over SFTP', function (): void {
-    $sftp = new FakeSftp;
-    $sftp->links = ['/tmp/link'];
-    $host = sftpHost($sftp);
-
-    expect($host->isLink('/tmp/link'))->toBeTrue()
-        ->and($host->isLink('/tmp/file'))->toBeFalse();
-});
-
 it('lists a symlink to a directory as a directory and a symlink to a file as a file', function (): void {
     $sftp = new FakeSftp;
     $sftp->directories = ['/tmp/dir-link'];

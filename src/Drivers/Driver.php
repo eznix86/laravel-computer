@@ -2,6 +2,7 @@
 
 namespace Eznix86\Computer\Drivers;
 
+use Closure;
 use Eznix86\Computer\Contracts\Computer;
 use Eznix86\Computer\Contracts\HasLifecycle;
 use Eznix86\Computer\Data\ExecOptions;
@@ -65,64 +66,44 @@ abstract class Driver implements Computer
 
     public function exec(string $command, ?ExecOptions $options = null): ExecResult
     {
-        $result = $this->dispatchExec(
+        return $this->touching(fn (): ExecResult => $this->dispatchExec(
             $command,
             $this->withInstanceEnv($options ?? new ExecOptions),
             fn (string $command, ExecOptions $options): ExecResult => $this->redactResult(
                 $this->run($command, $this->withSecretEnv($options)),
             ),
-        );
-
-        $this->markUsed();
-
-        return $result;
+        ));
     }
 
     public function read(string $path): string
     {
-        $contents = $this->readFile($this->filePath($path));
-
-        $this->markUsed();
-
-        return $contents;
+        return $this->touching(fn (): string => $this->readFile($this->filePath($path)));
     }
 
     public function write(string $path, string $contents): void
     {
         $relative = $this->filePath($path);
 
-        $this->writeFile($relative, $contents);
-
-        $this->markUsed();
+        $this->touching(fn () => $this->writeFile($relative, $contents));
         $this->dispatchWritten($relative, strlen($contents));
     }
 
     public function list(string $path = '.'): array
     {
-        $entries = array_values(array_filter(
+        return $this->touching(fn (): array => array_values(array_filter(
             $this->listDirectory(PathGuard::relative($this->fromCommandRoot($path), $this->reserved())),
             fn (FileEntry $entry): bool => ! in_array(explode('/', $entry->path)[0], $this->reserved(), true),
-        ));
-
-        $this->markUsed();
-
-        return $entries;
+        )));
     }
 
     public function exists(string $path): bool
     {
-        $exists = $this->pathExists(PathGuard::relative($this->fromCommandRoot($path), $this->reserved()));
-
-        $this->markUsed();
-
-        return $exists;
+        return $this->touching(fn (): bool => $this->pathExists(PathGuard::relative($this->fromCommandRoot($path), $this->reserved())));
     }
 
     public function delete(string $path): void
     {
-        $this->deletePath($this->filePath($path));
-
-        $this->markUsed();
+        $this->touching(fn () => $this->deletePath($this->filePath($path)));
     }
 
     public function tools(?string $as = null, ?string $description = null, ?array $only = null): array
@@ -169,6 +150,15 @@ abstract class Driver implements Computer
     protected function cwd(ExecOptions $options): string
     {
         return PathGuard::relative($this->fromCommandRoot($options->cwd ?? '.'), $this->reserved());
+    }
+
+    private function touching(Closure $callback): mixed
+    {
+        try {
+            return $callback();
+        } finally {
+            $this->markUsed();
+        }
     }
 
     protected function markUsed(): void

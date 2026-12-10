@@ -49,13 +49,6 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function provision(): void
     {
-        $pidsLimit = array_key_exists('pids_limit', $this->config) ? $this->config['pids_limit'] : 256;
-        $capDrop = array_key_exists('cap_drop', $this->config) ? $this->config['cap_drop'] : ['ALL'];
-        $capDropArgs = array_map(
-            fn (mixed $cap): string => "--cap-drop={$cap}",
-            array_values(array_filter(Arr::wrap($capDrop), filled(...))),
-        );
-
         $this->docker([
             'run', '-d',
             '--name', $this->container(),
@@ -63,13 +56,37 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
             '--network', (string) ($this->config['network'] ?? 'none'),
             '--memory', (string) ($this->config['memory'] ?? '1g'),
             '--cpus', (string) ($this->config['cpus'] ?? 1),
-            ...($pidsLimit !== null ? ['--pids-limit', (string) $pidsLimit] : []),
-            ...((bool) ($this->config['no_new_privileges'] ?? true) ? ['--security-opt=no-new-privileges'] : []),
-            ...$capDropArgs,
+            ...$this->hardeningArguments(),
             '-w', $this->root(),
             (string) ($this->config['image'] ?? 'ubuntu:26.04'),
             'sleep', 'infinity',
         ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function hardeningArguments(): array
+    {
+        $arguments = [];
+
+        $pidsLimit = array_key_exists('pids_limit', $this->config) ? $this->config['pids_limit'] : 256;
+
+        if ($pidsLimit !== null) {
+            array_push($arguments, '--pids-limit', (string) $pidsLimit);
+        }
+
+        if ((bool) ($this->config['no_new_privileges'] ?? true)) {
+            $arguments[] = '--security-opt=no-new-privileges';
+        }
+
+        $capDrop = array_key_exists('cap_drop', $this->config) ? $this->config['cap_drop'] : ['ALL'];
+
+        foreach (array_filter(Arr::wrap($capDrop), filled(...)) as $cap) {
+            $arguments[] = "--cap-drop={$cap}";
+        }
+
+        return $arguments;
     }
 
     protected function currentStatus(): Status

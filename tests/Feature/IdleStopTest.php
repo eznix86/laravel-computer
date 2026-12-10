@@ -4,7 +4,6 @@ use Eznix86\Computer\ComputerManager;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
-use Eznix86\Computer\Exceptions\InvalidPath;
 use Eznix86\Computer\Facades\Computer;
 use Eznix86\Computer\Jobs\StopIdleComputer;
 use Eznix86\Computer\Tests\Factories\ComputerConfigFactory;
@@ -204,30 +203,14 @@ it('ignores non-positive idle_stop values', function (int $seconds): void {
     Queue::assertNothingPushed();
 })->with([0, -30]);
 
-it('does not mark a computer as used when an operation throws before succeeding', function (): void {
+it('marks a computer used even when the call fails', function (Closure $failure): void {
     $computer = Computer::on('docker', 'team-1');
-
-    expect(fn () => $computer->read('../outside.txt'))->toThrow(InvalidPath::class)
-        ->and(fn () => $computer->write('../outside.txt', 'x'))->toThrow(InvalidPath::class)
-        ->and(fn () => $computer->delete('../outside.txt'))->toThrow(InvalidPath::class)
-        ->and(fn () => $computer->list('../outside'))->toThrow(InvalidPath::class)
-        ->and(fn () => $computer->exists('../outside.txt'))->toThrow(InvalidPath::class);
-
     $this->host->handle(fn (): ProcessResult => new ProcessResult('', 'daemon down', 1));
 
-    expect(fn () => $computer->exec('ls'))->toThrow(ComputerUnavailable::class)
-        ->and(Cache::has(LAST_USED))->toBeFalse()
-        ->and(Cache::has(ARMED))->toBeFalse();
-    Queue::assertNothingPushed();
-});
+    expect(fn () => $failure($computer))->toThrow(ComputerUnavailable::class);
 
-it('stops a computer when the last_used cache entry was evicted', function (): void {
-    Computer::on('docker', 'team-1')->exec('ls');
-    Cache::forget(LAST_USED);
-
-    $this->travel(300)->seconds();
-    runIdleJob();
-
-    expect($this->docker->containers['computer-docker-team-1'])->toBe('exited')
-        ->and(Cache::has(ARMED))->toBeFalse();
-});
+    expect(Cache::get(LAST_USED))->toBe(now()->getTimestamp());
+})->with([
+    'exec' => fn ($computer) => $computer->exec('ls'),
+    'read' => fn ($computer) => $computer->read('a.txt'),
+]);

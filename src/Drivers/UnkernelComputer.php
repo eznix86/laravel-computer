@@ -143,28 +143,29 @@ class UnkernelComputer extends Driver implements Diagnosable, Disposable
         $guest = self::GUEST_ROOT;
         $control = $guest.'/'.self::CONTROL;
         $exports = Shell::exports($env);
+        $exportLine = $exports === '' ? '' : $exports."\n";
+        $cd = Shell::quote(PathGuard::join($guest, $cwd));
 
-        return implode("\n", [
-            'cd '.Shell::quote(PathGuard::join($guest, $cwd))." 2> {$control}/err || {",
-            "    echo 1 > {$control}/code",
-            "    echo . > {$control}/cwd",
-            '    exit 0',
-            '}',
-            ...($exports === '' ? [] : [$exports]),
-            '__computer_exit() {',
-            '    __c=$?',
-            "    echo \"\$__c\" > {$control}/code",
-            '    __p=$(pwd)',
-            '    case "$__p" in',
-            "        {$guest}) echo . ;;",
-            "        {$guest}/*) echo \"\${__p#{$guest}/}\" ;;",
-            '        *) echo . ;;',
-            "    esac > {$control}/cwd",
-            '}',
-            'trap __computer_exit EXIT',
-            "exec > {$control}/out 2> {$control}/err < /dev/null",
-            $command,
-        ]);
+        return <<<SH
+        cd {$cd} 2> {$control}/err || {
+            echo 1 > {$control}/code
+            echo . > {$control}/cwd
+            exit 0
+        }
+        {$exportLine}__computer_exit() {
+            __c=\$?
+            echo "\$__c" > {$control}/code
+            __p=\$(pwd)
+            case "\$__p" in
+                {$guest}) echo . ;;
+                {$guest}/*) echo "\${__p#{$guest}/}" ;;
+                *) echo . ;;
+            esac > {$control}/cwd
+        }
+        trap __computer_exit EXIT
+        exec > {$control}/out 2> {$control}/err < /dev/null
+        {$command}
+        SH;
     }
 
     /**

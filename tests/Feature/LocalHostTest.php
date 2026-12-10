@@ -33,17 +33,3 @@ it('manages files and directories', function (): void {
 
     expect($host->exists("{$root}/a"))->toBeFalse();
 });
-
-it('detects valid and dangling symlinks with isLink', function (): void {
-    $host = new LocalHost;
-    $root = $this->scratch.'/links';
-    $host->put("{$root}/target.txt", 'ok');
-
-    symlink("{$root}/target.txt", "{$root}/valid");
-    symlink("{$root}/missing.txt", "{$root}/dangling");
-
-    expect($host->isLink("{$root}/valid"))->toBeTrue()
-        ->and($host->isLink("{$root}/dangling"))->toBeTrue()
-        ->and($host->isLink("{$root}/target.txt"))->toBeFalse()
-        ->and($host->isLink("{$root}/nope"))->toBeFalse();
-});

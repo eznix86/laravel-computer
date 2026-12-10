@@ -136,8 +136,6 @@ it('throws instead of recreating a pod in Failed phase', function (): void {
 });
 
 it('sets no emptyDir sizeLimit unless empty_dir_size is configured', function (): void {
-    config()->set('computer.computers.kubernetes.disk', '10Gi');
-
     Computer::on('kubernetes', 'plain')->exec('ls');
 
     expect($this->kubectl->manifests['computer-kubernetes-plain']['spec']['volumes'][0]['emptyDir'])->toBeEmpty();
