@@ -9,6 +9,7 @@ use Eznix86\Computer\Contracts\Computer;
 use Eznix86\Computer\Data\ExecOptions;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Illuminate\Http\Response;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 use SplFileInfo;
 use Symfony\Component\HttpFoundation\HeaderUtils;
@@ -116,23 +117,22 @@ trait TransfersFiles
 
     private function uploadThroughUrl(string $path, string $disk, string $target): void
     {
-        ['url' => $url, 'headers' => $headers] = Storage::disk($disk)->temporaryUploadUrl($target, now()->addMinutes(self::TRANSFER_URL_MINUTES));
+        /** @var array{url: string, headers: array<string, mixed>} $upload */
+        $upload = Storage::disk($disk)->temporaryUploadUrl($target, now()->addMinutes(self::TRANSFER_URL_MINUTES));
 
-        $headerSecrets = [];
-        $index = 0;
-
-        foreach ($headers as $name => $value) {
-            $headerSecrets["COMPUTER_TRANSFER_HEADER_{$index}"] = "{$name}: ".implode(', ', (array) $value);
-            $index++;
-        }
+        $headerSecrets = collect($upload['headers'])
+            ->map(fn (mixed $value, string $name): string => "{$name}: ".implode(', ', Arr::wrap($value)))
+            ->values()
+            ->mapWithKeys(fn (string $header, int $index): array => ["COMPUTER_TRANSFER_HEADER_{$index}" => $header])
+            ->all();
 
         $sent = $this->transferThroughUrl(
-            $url,
+            $upload['url'],
             "upload [{$path}] to disk [{$disk}]",
             view('computer::scripts.transfer-upload')->render(),
             env: [
                 'COMPUTER_TRANSFER_PATH' => $path,
-                'COMPUTER_TRANSFER_HEADER_COUNT' => (string) $index,
+                'COMPUTER_TRANSFER_HEADER_COUNT' => (string) count($headerSecrets),
             ],
             secrets: $headerSecrets,
         );

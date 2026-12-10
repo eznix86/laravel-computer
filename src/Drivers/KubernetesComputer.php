@@ -8,6 +8,7 @@ use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
+use Illuminate\Support\Str;
 use stdClass;
 
 class KubernetesComputer extends MachineDriver implements Diagnosable
@@ -129,11 +130,11 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
         if (! $result->successful()) {
             $stderr = trim($result->stderr);
 
-            if (stripos($stderr, 'NotFound') !== false || stripos($stderr, 'not found') !== false) {
+            if (Str::contains($stderr, ['NotFound', 'not found'], ignoreCase: true)) {
                 return null;
             }
 
-            throw new ComputerUnavailable("kubectl get failed for pod [{$this->pod()}]: ".($stderr !== '' ? $stderr : 'no error output'));
+            throw new ComputerUnavailable("kubectl get failed for pod [{$this->pod()}]: ".($stderr ?: 'no error output'));
         }
 
         return trim($result->stdout);
@@ -158,9 +159,7 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
     {
         $result = $this->host->run([...$this->kubectl(), ...$arguments], $input, 300);
 
-        if (! $result->successful()) {
-            throw new ComputerUnavailable("kubectl {$arguments[0]} failed for pod [{$this->pod()}]: ".trim($result->stderr));
-        }
+        throw_unless($result->successful(), ComputerUnavailable::class, "kubectl {$arguments[0]} failed for pod [{$this->pod()}]: ".trim($result->stderr));
     }
 
     /**

@@ -65,26 +65,18 @@ abstract class Driver implements Computer
 
     public function exec(string $command, ?ExecOptions $options = null): ExecResult
     {
-        $result = $this->dispatchExec(
+        return tap($this->dispatchExec(
             $command,
             $this->withInstanceEnv($options ?? new ExecOptions),
             fn (string $command, ExecOptions $options): ExecResult => $this->redactResult(
                 $this->run($command, $this->withSecretEnv($options)),
             ),
-        );
-
-        $this->markUsed();
-
-        return $result;
+        ), fn () => $this->markUsed());
     }
 
     public function read(string $path): string
     {
-        $contents = $this->readFile($this->filePath($path));
-
-        $this->markUsed();
-
-        return $contents;
+        return tap($this->readFile($this->filePath($path)), fn () => $this->markUsed());
     }
 
     public function write(string $path, string $contents): void
@@ -99,23 +91,15 @@ abstract class Driver implements Computer
 
     public function list(string $path = '.'): array
     {
-        $entries = array_values(array_filter(
+        return tap(array_values(array_filter(
             $this->listDirectory(PathGuard::relative($this->fromCommandRoot($path), $this->reserved())),
             fn (FileEntry $entry): bool => ! in_array(explode('/', $entry->path)[0], $this->reserved(), true),
-        ));
-
-        $this->markUsed();
-
-        return $entries;
+        )), fn () => $this->markUsed());
     }
 
     public function exists(string $path): bool
     {
-        $exists = $this->pathExists(PathGuard::relative($this->fromCommandRoot($path), $this->reserved()));
-
-        $this->markUsed();
-
-        return $exists;
+        return tap($this->pathExists(PathGuard::relative($this->fromCommandRoot($path), $this->reserved())), fn () => $this->markUsed());
     }
 
     public function delete(string $path): void
@@ -173,8 +157,8 @@ abstract class Driver implements Computer
 
     protected function markUsed(): void
     {
-        if ($this->idleStop() !== null) {
-            IdleTracker::touch((string) $this->key, $this->name, $this->idleStop());
+        if (($idleStop = $this->idleStop()) !== null) {
+            IdleTracker::touch((string) $this->key, $this->name, $idleStop);
         }
     }
 

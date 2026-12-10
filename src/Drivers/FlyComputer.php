@@ -7,17 +7,18 @@ use Eznix86\Computer\Contracts\HasLifecycle;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://api.machines.dev/v1';
@@ -81,11 +82,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
                 'stdin' => $input,
             ], fn (array|int|string|null $value): bool => $value !== null));
         } catch (ConnectionException $connectionException) {
-            if ($this->isTimeout($connectionException)) {
-                return new ProcessResult('', '', 124, true);
-            }
-
-            throw new ComputerUnavailable($this->clean("Fly exec failed: {$connectionException->getMessage()}"), previous: $connectionException);
+            return $this->timeoutOrFail($connectionException);
         }
 
         if ($response->status() === 408) {
@@ -270,13 +267,8 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     private function discardVolume(?string $volume): void
     {
-        if ($volume === null) {
-            return;
-        }
-
-        try {
-            $this->ensureOk($this->api()->delete($this->appPath("volumes/{$volume}")), 'delete volume');
-        } catch (Throwable) {
+        if ($volume !== null) {
+            rescue(fn () => $this->ensureOk($this->api()->delete($this->appPath("volumes/{$volume}")), 'delete volume'), report: false);
         }
     }
 
@@ -324,24 +316,13 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
             ->timeout($timeout);
     }
 
-    private function isTimeout(ConnectionException $exception): bool
+    protected function apiName(): string
     {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, 'curl error 28')
-            || str_contains($message, 'timed out')
-            || str_contains($message, 'timeout');
+        return 'Fly';
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiSecrets(): array
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable("Fly {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
-        }
-    }
-
-    private function clean(string $message): string
-    {
-        return str_replace((string) $this->config['token'], '[redacted]', $this->redact($message));
+        return [$this->config['token'] ?? null];
     }
 }

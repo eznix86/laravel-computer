@@ -10,6 +10,8 @@ use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 
 class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
@@ -48,13 +50,12 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
     protected function provision(): void
     {
         $pidsLimit = array_key_exists('pids_limit', $this->config) ? $this->config['pids_limit'] : 256;
-        $noNewPrivileges = (bool) ($this->config['no_new_privileges'] ?? true);
         $capDrop = array_key_exists('cap_drop', $this->config) ? $this->config['cap_drop'] : ['ALL'];
-        $capDropArgs = [];
-
-        foreach (is_array($capDrop) ? $capDrop : (is_string($capDrop) && $capDrop !== '' ? [$capDrop] : []) as $cap) {
-            $capDropArgs[] = "--cap-drop={$cap}";
-        }
+        $capDropArgs = collect(Arr::wrap($capDrop))
+            ->filter(filled(...))
+            ->map(fn (mixed $cap): string => "--cap-drop={$cap}")
+            ->values()
+            ->all();
 
         $this->docker([
             'run', '-d',
@@ -64,7 +65,7 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
             '--memory', (string) ($this->config['memory'] ?? '1g'),
             '--cpus', (string) ($this->config['cpus'] ?? 1),
             ...($pidsLimit !== null ? ['--pids-limit', (string) $pidsLimit] : []),
-            ...($noNewPrivileges ? ['--security-opt=no-new-privileges'] : []),
+            ...((bool) ($this->config['no_new_privileges'] ?? true) ? ['--security-opt=no-new-privileges'] : []),
             ...$capDropArgs,
             '-w', $this->root(),
             (string) ($this->config['image'] ?? 'ubuntu:26.04'),
@@ -94,11 +95,11 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
         if (! $result->successful()) {
             $stderr = trim($result->stderr);
 
-            if (stripos($stderr, 'no such object') !== false || stripos($stderr, 'no such container') !== false) {
+            if (Str::contains($stderr, ['no such object', 'no such container'], ignoreCase: true)) {
                 return null;
             }
 
-            throw new ComputerUnavailable("docker inspect failed for [{$this->container()}]: ".($stderr !== '' ? $stderr : 'no error output'));
+            throw new ComputerUnavailable("docker inspect failed for [{$this->container()}]: ".($stderr ?: 'no error output'));
         }
 
         return trim($result->stdout);
@@ -121,9 +122,7 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $result = $this->host->run([$this->binary(), ...$arguments], timeout: 300);
 
-        if (! $result->successful()) {
-            throw new ComputerUnavailable("docker {$arguments[0]} failed for [{$this->container()}]: ".trim($result->stderr));
-        }
+        throw_unless($result->successful(), ComputerUnavailable::class, "docker {$arguments[0]} failed for [{$this->container()}]: ".trim($result->stderr));
     }
 
     private function binary(): string

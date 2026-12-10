@@ -32,15 +32,11 @@ class BashTool extends ComputerTool
 
     protected function perform(Computer $computer, Request $request): string
     {
-        $cwd = $request->string('cwd')->toString();
-        $timeout = $request->filled('timeout')
-            ? (int) $request->clamp('timeout', 1, 300, 60)
-            : null;
         $result = $computer->exec(
             (string) $request->string('command'),
             new ExecOptions(
-                cwd: $cwd === '' ? null : $cwd,
-                timeout: $timeout,
+                cwd: $request->string('cwd')->toString() ?: null,
+                timeout: $request->filled('timeout') ? (int) $request->clamp('timeout', 1, 300, 60) : null,
             ),
         );
 

@@ -37,15 +37,7 @@ class StopIdleComputer implements ShouldQueue
         $computer = $computers->on($this->computer, $this->name);
         $idleStop = $computer instanceof Driver && $computer instanceof HasLifecycle ? ($computer->config()['idle_stop'] ?? null) : null;
 
-        if (! is_int($idleStop) || $idleStop <= 0) {
-            IdleTracker::disarm($this->computer, $this->name);
-
-            return;
-        }
-
-        $lastUsed = IdleTracker::lastUsed($this->computer, $this->name);
-
-        if ($lastUsed === null) {
+        if (! is_int($idleStop) || $idleStop <= 0 || ($lastUsed = IdleTracker::lastUsed($this->computer, $this->name)) === null) {
             IdleTracker::disarm($this->computer, $this->name);
 
             return;

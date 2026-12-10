@@ -8,6 +8,7 @@ use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
@@ -17,10 +18,10 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
-use Throwable;
 
 class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://app.daytona.io/api';
@@ -82,11 +83,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
             return $this->runInSession($session, $this->framed(Shell::join($command).($stdin === null ? '' : ' < '.Shell::quote($stdin))), $timeout);
         } catch (ConnectionException $connectionException) {
-            if ($this->isTimeout($connectionException)) {
-                return new ProcessResult('', '', 124, true);
-            }
-
-            throw new ComputerUnavailable($this->clean("Daytona exec failed: {$connectionException->getMessage()}"), previous: $connectionException);
+            return $this->timeoutOrFail($connectionException);
         } finally {
             $this->cleanUp($session, $folder);
         }
@@ -279,15 +276,14 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     private function cleanUp(string $session, ?string $folder): void
     {
-        try {
+        rescue(function () use ($session, $folder): void {
             $toolbox = $this->toolboxClient();
             $toolbox->delete("/process/session/{$session}");
 
             if ($folder !== null) {
                 $toolbox->delete('/files?'.http_build_query(['path' => $folder, 'recursive' => 'true']));
             }
-        } catch (Throwable) {
-        }
+        }, report: false);
     }
 
     /**
@@ -393,24 +389,13 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
         return filled($this->config[$key] ?? null) ? (int) $this->config[$key] : null;
     }
 
-    private function isTimeout(ConnectionException $exception): bool
+    protected function apiName(): string
     {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, 'curl error 28')
-            || str_contains($message, 'timed out')
-            || str_contains($message, 'timeout');
+        return 'Daytona';
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiSecrets(): array
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable("Daytona {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
-        }
-    }
-
-    private function clean(string $message): string
-    {
-        return str_replace((string) $this->config['key'], '[redacted]', $this->redact($message));
+        return [$this->config['key'] ?? null];
     }
 }

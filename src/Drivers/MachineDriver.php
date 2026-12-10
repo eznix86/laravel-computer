@@ -12,6 +12,7 @@ use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Support\NameNormalizer;
 use Eznix86\Computer\Support\PathGuard;
 use Eznix86\Computer\Support\Shell;
+use Illuminate\Support\Str;
 
 abstract class MachineDriver extends Driver implements Disposable
 {
@@ -56,7 +57,7 @@ abstract class MachineDriver extends Driver implements Disposable
         if (! $result->successful()) {
             $stderr = trim($result->stderr);
 
-            throw_if($stderr === '' || stripos($stderr, 'no such file') !== false, ComputerException::class, "File [{$path}] does not exist.");
+            throw_if($stderr === '' || Str::contains($stderr, 'no such file', ignoreCase: true), ComputerException::class, "File [{$path}] does not exist.");
 
             throw new ComputerException("Could not read [{$path}]: {$stderr}");
         }
@@ -74,7 +75,7 @@ abstract class MachineDriver extends Driver implements Disposable
 
         $encoded = base64_encode($contents);
         $result = $this->inMachine(
-            ['sh', '-c', view('computer::scripts.machine.write')->render(), 'sh', $this->machinePath($path), (string) strlen($encoded), (string) strlen($contents)],
+            ['sh', '-c', $this->script('write'), 'sh', $this->machinePath($path), (string) strlen($encoded), (string) strlen($contents)],
             $encoded,
         );
 
@@ -93,12 +94,12 @@ abstract class MachineDriver extends Driver implements Disposable
 
         foreach (str_split($contents, $chunk) as $piece) {
             $encoded = base64_encode($piece);
-            $result = $this->inMachine(['sh', '-c', view('computer::scripts.machine.append')->render(), 'sh', $part, (string) strlen($encoded)], $encoded);
+            $result = $this->inMachine(['sh', '-c', $this->script('append'), 'sh', $part, (string) strlen($encoded)], $encoded);
 
             throw_unless($result->successful(), ComputerException::class, $this->writeFailure($path, $result));
         }
 
-        $result = $this->inMachine(['sh', '-c', view('computer::scripts.machine.commit')->render(), 'sh', $part, (string) strlen($contents), $this->machinePath($path)]);
+        $result = $this->inMachine(['sh', '-c', $this->script('commit'), 'sh', $part, (string) strlen($contents), $this->machinePath($path)]);
 
         throw_unless($result->successful(), ComputerException::class, $this->writeFailure($path, $result, 'the size on the computer does not match'));
     }
@@ -112,7 +113,7 @@ abstract class MachineDriver extends Driver implements Disposable
 
     private function readInChunks(string $path, int $chunk): string
     {
-        $size = $this->inMachine(['sh', '-c', view('computer::scripts.machine.size')->render(), 'sh', $this->machinePath($path)]);
+        $size = $this->inMachine(['sh', '-c', $this->script('size'), 'sh', $this->machinePath($path)]);
 
         throw_unless($size->successful(), ComputerException::class, "File [{$path}] does not exist.");
 
@@ -120,7 +121,7 @@ abstract class MachineDriver extends Driver implements Disposable
         $contents = '';
 
         for ($offset = 0; $offset < $expected; $offset += $chunk) {
-            $result = $this->inMachine(['sh', '-c', view('computer::scripts.machine.chunk')->render(), 'sh', $this->machinePath($path), (string) ($offset + 1), (string) $chunk]);
+            $result = $this->inMachine(['sh', '-c', $this->script('chunk'), 'sh', $this->machinePath($path), (string) ($offset + 1), (string) $chunk]);
 
             throw_unless($result->successful(), ComputerException::class, "Could not read [{$path}]: ".trim($result->stderr));
 
@@ -138,21 +139,22 @@ abstract class MachineDriver extends Driver implements Disposable
 
     protected function listDirectory(string $path): array
     {
-        $result = $this->inMachine(['sh', '-c', view('computer::scripts.machine.list')->render(), 'sh', $this->machinePath($path)]);
+        $result = $this->inMachine(['sh', '-c', $this->script('list'), 'sh', $this->machinePath($path)]);
 
         throw_unless($result->successful(), ComputerException::class, "Directory [{$path}] does not exist.");
 
-        $entries = [];
+        return collect(explode("\0", $result->stdout))
+            ->filter(fn (string $record): bool => $record !== '')
+            ->map(function (string $record) use ($path): FileEntry {
+                [$type, $size, $name] = explode("\t", $record, 3);
+                $relative = $this->joinPath($path, $name);
 
-        foreach (array_filter(explode("\0", $result->stdout), fn (string $record): bool => $record !== '') as $record) {
-            [$type, $size, $name] = explode("\t", $record, 3);
-            $relative = $this->joinPath($path, $name);
-            $entries[] = $type === 'd'
-                ? new FileEntry($relative, FileEntry::DIRECTORY)
-                : new FileEntry($relative, FileEntry::FILE, (int) $size);
-        }
-
-        return $entries;
+                return $type === 'd'
+                    ? new FileEntry($relative, FileEntry::DIRECTORY)
+                    : new FileEntry($relative, FileEntry::FILE, (int) $size);
+            })
+            ->values()
+            ->all();
     }
 
     protected function pathExists(string $path): bool
@@ -164,11 +166,11 @@ abstract class MachineDriver extends Driver implements Disposable
     {
         $result = $this->inMachine(['rm', '-rf', '--', $this->machinePath($path)]);
 
-        if (! $result->successful()) {
-            $detail = trim($result->stderr);
-
-            throw new ComputerException("Could not delete [{$path}]: ".($detail !== '' ? $detail : 'no error output')." (exit code {$result->exitCode}).");
-        }
+        throw_unless(
+            $result->successful(),
+            ComputerException::class,
+            "Could not delete [{$path}]: ".(trim($result->stderr) ?: 'no error output')." (exit code {$result->exitCode}).",
+        );
     }
 
     public function status(): Status
@@ -230,5 +232,10 @@ abstract class MachineDriver extends Driver implements Disposable
         $name = 'computer-'.NameNormalizer::normalize($this->key ?? 'inline').'-'.$this->instance();
 
         return strlen($name) <= 63 ? $name : 'computer-'.substr(sha1($name), 0, 20);
+    }
+
+    private function script(string $name): string
+    {
+        return view("computer::scripts.machine.{$name}")->render();
     }
 }

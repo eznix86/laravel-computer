@@ -191,7 +191,7 @@ class SshHost implements Host
 
         throw_if($key === false, ComputerUnavailable::class, "Could not reach SSH host [{$host}].");
 
-        if ($expected === null || $expected === '') {
+        if (blank($expected)) {
             if (! isset(self::$warnedHosts[$host])) {
                 self::$warnedHosts[$host] = true;
                 Log::warning("SSH host [{$host}] is not pinned. Set a 'fingerprint' to verify its host key.");

@@ -24,6 +24,7 @@ use Eznix86\Computer\Testing\ComputerFake;
 use Eznix86\Computer\Tools\ComputerTools;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Arr;
 use Laravel\Ai\Contracts\Tool;
 
 /**
@@ -199,17 +200,11 @@ class ComputerManager
     private function mergeConfig(array $base, array $overrides): array
     {
         foreach ($overrides as $key => $value) {
-            if (is_array($value) && isset($base[$key]) && is_array($base[$key]) && ! array_is_list($value) && ! array_is_list($base[$key])) {
-                /** @var array<string, mixed> $baseNested */
-                $baseNested = $base[$key];
-                /** @var array<string, mixed> $overrideNested */
-                $overrideNested = $value;
-                $base[$key] = $this->mergeConfig($baseNested, $overrideNested);
+            $existing = $base[$key] ?? null;
 
-                continue;
-            }
-
-            $base[$key] = $value;
+            $base[$key] = is_array($existing) && is_array($value) && Arr::isAssoc($existing) && Arr::isAssoc($value)
+                ? $this->mergeConfig($existing, $value)
+                : $value;
         }
 
         return $base;

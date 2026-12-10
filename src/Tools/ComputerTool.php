@@ -68,17 +68,18 @@ abstract class ComputerTool implements Tool
 
     public function handle(Request $request): Stringable|string
     {
+        $computer = null;
+
         try {
             $computer = $this->computer($request);
-            $output = $computer->redact($this->perform($computer, $request));
+            $output = $this->perform($computer, $request);
         } catch (ComputerException $computerException) {
-            $output = isset($computer) ? $computer->redact($this->error($computerException)) : $this->error($computerException);
+            $output = $this->error($computerException);
         } catch (InvalidArgumentException $invalidArgumentException) {
-            $message = 'Error: '.$invalidArgumentException->getMessage();
-            $output = isset($computer) ? $computer->redact($message) : $message;
+            $output = 'Error: '.$invalidArgumentException->getMessage();
         }
 
-        return OutputTruncator::truncate($output, $this->maxOutput);
+        return OutputTruncator::truncate($computer instanceof Computer ? $computer->redact($output) : $output, $this->maxOutput);
     }
 
     protected function error(ComputerException $e): string

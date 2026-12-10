@@ -82,9 +82,7 @@ class ComputerFake
 
         foreach ($this->expectations as $expectation) {
             if ($this->matches($expectation['pattern'], $command)) {
-                $result = $expectation['result'];
-
-                return $result instanceof Closure ? $result($command, $options) : $result;
+                return value($expectation['result'], $command, $options);
             }
         }
 
@@ -132,34 +130,27 @@ class ComputerFake
     public function assertWritten(string $path, ?string $contents = null): void
     {
         $normalized = PathGuard::file($path);
-        $matches = array_filter(
-            $this->written,
+        $matched = collect($this->written)->contains(
             fn (array $write): bool => $write['path'] === $normalized && ($contents === null || $write['contents'] === $contents),
         );
 
-        Assert::assertNotEmpty($matches, "The file [{$path}] was not written".($contents === null ? '.' : ' with the expected contents.'));
+        Assert::assertTrue($matched, "The file [{$path}] was not written".($contents === null ? '.' : ' with the expected contents.'));
     }
 
     public function assertNotWritten(string $path): void
     {
-        $normalized = PathGuard::file($path);
-        $matches = array_filter(
-            $this->written,
-            fn (array $write): bool => $write['path'] === $normalized,
+        Assert::assertFalse(
+            collect($this->written)->contains('path', PathGuard::file($path)),
+            "The file [{$path}] was written.",
         );
-
-        Assert::assertEmpty($matches, "The file [{$path}] was written.");
     }
 
     public function assertDeleted(string $path): void
     {
-        $normalized = PathGuard::file($path);
-        $matches = array_filter(
-            $this->deleted,
-            fn (array $delete): bool => $delete['path'] === $normalized,
+        Assert::assertTrue(
+            collect($this->deleted)->contains('path', PathGuard::file($path)),
+            "The path [{$path}] was not deleted.",
         );
-
-        Assert::assertNotEmpty($matches, "The path [{$path}] was not deleted.");
     }
 
     /**

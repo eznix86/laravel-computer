@@ -10,6 +10,7 @@ use Eznix86\Computer\Contracts\Host;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
@@ -17,7 +18,6 @@ use Eznix86\Computer\Exceptions\MissingDependency;
 use Eznix86\Computer\Hosts\SshConnector;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
@@ -28,6 +28,7 @@ use Throwable;
 
 class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://api.digitalocean.com/v2';
@@ -265,10 +266,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $this->cached = null;
         $this->connection = null;
 
-        try {
-            $this->api()->delete("/droplets/{$id}");
-        } catch (Throwable) {
-        }
+        rescue(fn () => $this->api()->delete("/droplets/{$id}"), report: false);
     }
 
     private function removeSshKey(): void
@@ -472,20 +470,13 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         return substr("laravel-computer {$this->tag()}", 0, 255 - strlen($fingerprint) - 1)." {$fingerprint}";
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiName(): string
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable("DigitalOcean {$action} failed ({$response->status()}): ".substr($this->clean($response->body()), 0, 500));
-        }
+        return 'DigitalOcean';
     }
 
-    private function clean(string $message): string
+    protected function apiSecrets(): array
     {
-        $values = array_values(array_filter(
-            [(string) $this->config['token'], $this->config['passphrase'] ?? null],
-            fn (mixed $value): bool => is_string($value) && $value !== '',
-        ));
-
-        return str_replace($values, '[redacted]', $this->redact($message));
+        return [$this->config['token'] ?? null, $this->config['passphrase'] ?? null];
     }
 }
