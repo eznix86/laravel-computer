@@ -60,7 +60,7 @@ class FakeSftp extends SFTP
         return $this->alive;
     }
 
-    public function setTimeout($timeout)
+    public function setTimeout($timeout): void
     {
         $this->lastTimeout = $timeout;
     }
@@ -89,7 +89,7 @@ class FakeSftp extends SFTP
         return $this->status;
     }
 
-    public function disconnect()
+    public function disconnect(): void
     {
         $this->disconnects++;
         $this->alive = false;

@@ -272,7 +272,7 @@ it('removes a key that an earlier version named laravel-computer and the fingerp
 
     $computer->destroy();
 
-    expect($this->do->keys)->toBe([]);
+    expect($this->do->keys)->toBeEmpty();
 });
 
 it('updates the existing firewall when ssh_from changed', function (): void {

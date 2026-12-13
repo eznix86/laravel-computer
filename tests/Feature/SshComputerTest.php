@@ -150,6 +150,7 @@ it('returns exit code 124 when a command times out', function (): void {
 it('disconnects and reconnects after a command times out', function (): void {
     $sftp = new FakeSftp;
     $sftp->timesOut = true;
+
     $host = sftpHost($sftp);
 
     $host->run(['sleep', '10']);

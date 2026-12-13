@@ -241,7 +241,7 @@ it('records a failing exit code and the error when the command has an unmatched 
 });
 
 it('works with a custom host that implements only the Host contract', function (): void {
-    Computer::extendHost('plain', fn () => new PlainHost($this->host));
+    Computer::extendHost('plain', fn (): PlainHost => new PlainHost($this->host));
     config()->set('computer.computers.sandbox.host', ['type' => 'plain']);
 
     $computer = Computer::on('sandbox', 'demo');

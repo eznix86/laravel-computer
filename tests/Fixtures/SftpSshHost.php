@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Eznix86\Computer\Tests\Fixtures;
 
 use Eznix86\Computer\Hosts\SshHost;

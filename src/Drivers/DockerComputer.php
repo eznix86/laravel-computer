@@ -73,7 +73,8 @@ class DockerComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $pidsLimit = array_key_exists('pids_limit', $this->config) ? $this->config['pids_limit'] : 256;
 
         if ($pidsLimit !== null) {
-            array_push($arguments, '--pids-limit', (string) $pidsLimit);
+            $arguments[] = '--pids-limit';
+            $arguments[] = (string) $pidsLimit;
         }
 
         if ((bool) ($this->config['no_new_privileges'] ?? true)) {

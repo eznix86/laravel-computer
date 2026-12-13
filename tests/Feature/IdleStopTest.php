@@ -207,9 +207,8 @@ it('marks a computer used even when the call fails', function (Closure $failure)
     $computer = Computer::on('docker', 'team-1');
     $this->host->handle(fn (): ProcessResult => new ProcessResult('', 'daemon down', 1));
 
-    expect(fn () => $failure($computer))->toThrow(ComputerUnavailable::class);
-
-    expect(Cache::get(LAST_USED))->toBe(now()->getTimestamp());
+    expect(fn () => $failure($computer))->toThrow(ComputerUnavailable::class)
+        ->and(Cache::get(LAST_USED))->toBe(now()->getTimestamp());
 })->with([
     'exec' => fn ($computer) => $computer->exec('ls'),
     'read' => fn ($computer) => $computer->read('a.txt'),
