@@ -58,13 +58,13 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public function diagnose(): array
     {
         try {
-            $response = $this->api(15)->get('/sandbox', ['limit' => 1]);
+            $response = Http::daytona($this->config, timeout: 15)->get('/sandbox', ['limit' => 1]);
         } catch (ConnectionException $connectionException) {
             return [Check::fail('daytona api', $this->clean('Could not reach the Daytona API: '.$connectionException->getMessage()))];
         }
 
         return [$response->successful()
-            ? Check::pass('daytona api', $this->baseUrl())
+            ? Check::pass('daytona api', self::endpoint($this->config))
             : Check::fail('daytona api', "The Daytona API answered {$response->status()}. Check 'key' and 'url'.")];
     }
 
@@ -101,7 +101,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $response = $this->toolbox()->get('/files/download', ['path' => $this->machinePath($path)]);
 
-        throw_if($response->status() === 404, ComputerException::class, "File [{$path}] does not exist.");
+        throw_if($response->notFound(), ComputerException::class, "File [{$path}] does not exist.");
         $this->ensureOk($response, 'read file');
 
         return $response->body();
@@ -120,7 +120,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $response = $this->toolbox()->get('/files', ['path' => $this->machinePath($path)]);
 
-        throw_if($response->status() === 404, ComputerException::class, "Directory [{$path}] does not exist.");
+        throw_if($response->notFound(), ComputerException::class, "Directory [{$path}] does not exist.");
         $this->ensureOk($response, 'list files');
 
         $entries = [];
@@ -139,7 +139,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $response = $this->toolbox()->get('/files/info', ['path' => $this->machinePath($path)]);
 
-        if ($response->status() === 404) {
+        if ($response->notFound()) {
             return false;
         }
 
@@ -150,11 +150,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function deletePath(string $path): void
     {
-        $response = $this->toolbox()->delete('/files?'.http_build_query(['path' => $this->machinePath($path), 'recursive' => 'true']));
-
-        if ($response->status() !== 404) {
-            $this->ensureOk($response, 'delete file');
-        }
+        $this->ensureOkUnlessMissing($this->toolbox()->delete('/files?'.http_build_query(['path' => $this->machinePath($path), 'recursive' => 'true'])), 'delete file');
     }
 
     protected function provision(): void
@@ -171,7 +167,7 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
             'autoStopInterval' => $this->integer('auto_stop'),
         ], fn (mixed $value): bool => $value !== null && $value !== '');
 
-        $response = $this->api(60)->post('/sandbox', $body);
+        $response = Http::daytona($this->config, timeout: 60)->post('/sandbox', $body);
         $this->ensureOk($response, 'create sandbox');
 
         $this->sandbox = (array) $response->json();
@@ -195,19 +191,19 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function resume(): void
     {
-        $this->ensureOk($this->api()->post($this->sandboxPath('start')), 'start sandbox');
+        $this->ensureOk(Http::daytona($this->config)->post($this->sandboxPath('start')), 'start sandbox');
         $this->waitFor('started');
     }
 
     protected function halt(): void
     {
-        $this->ensureOk($this->api()->post($this->sandboxPath('stop')), 'stop sandbox');
+        $this->ensureOk(Http::daytona($this->config)->post($this->sandboxPath('stop')), 'stop sandbox');
         $this->waitFor('stopped');
     }
 
     protected function remove(): void
     {
-        $this->ensureOk($this->api()->delete($this->sandboxPath('')), 'delete sandbox');
+        $this->ensureOk(Http::daytona($this->config)->delete($this->sandboxPath('')), 'delete sandbox');
         $this->waitFor('destroyed', missingIsDone: true);
         $this->sandbox = [];
     }
@@ -305,9 +301,9 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function fetch(): array
     {
-        $response = $this->api()->get('/sandbox/'.rawurlencode($this->sandboxName()));
+        $response = Http::daytona($this->config)->get('/sandbox/'.rawurlencode($this->sandboxName()));
 
-        if ($response->status() === 404) {
+        if ($response->notFound()) {
             return $this->sandbox = [];
         }
 
@@ -376,26 +372,15 @@ class DaytonaComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
         throw_if($base === '' || blank($this->sandbox['id'] ?? null), ComputerUnavailable::class, "Daytona sandbox [{$this->sandboxName()}] has no toolbox URL.");
 
-        return $this->client("{$base}/{$this->sandbox['id']}", $timeout);
+        return Http::daytona($this->config, timeout: $timeout, url: "{$base}/{$this->sandbox['id']}");
     }
 
-    private function api(int $timeout = 30): PendingRequest
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    public static function endpoint(array $config): string
     {
-        return $this->client($this->baseUrl(), $timeout);
-    }
-
-    private function client(string $url, int $timeout): PendingRequest
-    {
-        return Http::baseUrl($url)
-            ->withToken((string) $this->config['key'])
-            ->withHeaders(['X-Daytona-SDK-Version' => self::SDK_VERSION])
-            ->acceptJson()
-            ->timeout($timeout);
-    }
-
-    private function baseUrl(): string
-    {
-        return rtrim((string) (filled($this->config['url'] ?? null) ? $this->config['url'] : self::API), '/');
+        return rtrim((string) (filled($config['url'] ?? null) ? $config['url'] : self::API), '/');
     }
 
     private function integer(string $key): ?int

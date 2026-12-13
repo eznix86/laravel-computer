@@ -2,11 +2,11 @@
 
 use Eznix86\Computer\Contracts\Computer as ComputerContract;
 use Eznix86\Computer\Data\ExecOptions;
-use Eznix86\Computer\Drivers\MachineDriver;
 use Eznix86\Computer\Events\CommandExecuting;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\InvalidPath;
 use Eznix86\Computer\Facades\Computer;
+use Eznix86\Computer\Support\Script;
 use Eznix86\Computer\Testing\FakeComputer;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
@@ -149,7 +149,7 @@ it('executes the transfer download script cleanly in POSIX sh', function (): voi
     chmod("{$bin}/curl", 0755);
 
     $target = "{$dir}/nested/file.txt";
-    $process = new Process(['sh', '-c', MachineDriver::TRANSFER_DOWNLOAD_SCRIPT], null, [
+    $process = new Process(['sh', '-c', Script::contents('transfer-download')], null, [
         'PATH' => "{$bin}:".getenv('PATH'),
         'COMPUTER_TRANSFER_URL' => 'https://files.test/file.txt?sig=1',
         'COMPUTER_TRANSFER_FILE' => $target,
@@ -175,7 +175,7 @@ it('executes the transfer upload script and passes indexed headers cleanly in PO
     $source = "{$dir}/payload.bin";
     file_put_contents($source, '0123456789ab');
 
-    $process = new Process(['sh', '-c', MachineDriver::TRANSFER_UPLOAD_SCRIPT], null, [
+    $process = new Process(['sh', '-c', Script::contents('transfer-upload')], null, [
         'PATH' => "{$bin}:".getenv('PATH'),
         'COMPUTER_TRANSFER_URL' => 'https://files.test/upload?sig=1',
         'COMPUTER_TRANSFER_PATH' => $source,

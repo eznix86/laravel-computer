@@ -5,6 +5,7 @@ namespace Eznix86\Computer\Tests\Fixtures;
 use Closure;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Drivers\SpritesComputer;
+use Eznix86\Computer\Support\Script;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -184,7 +185,7 @@ class FakeSpritesApi
         $this->sprites[$name]['status'] = 'running';
         $argv = $query['cmd'];
 
-        if (($argv[2] ?? null) !== SpritesComputer::WRAPPER) {
+        if (($argv[2] ?? null) !== Script::contents('sprites-wrapper')) {
             return Http::response('', 200);
         }
 

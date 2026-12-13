@@ -12,7 +12,6 @@ use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -42,14 +41,14 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public function diagnose(): array
     {
         try {
-            $response = $this->api(15)->get($this->appPath('machines'));
+            $response = Http::fly($this->config, timeout: 15)->get($this->appPath('machines'));
         } catch (ConnectionException $connectionException) {
             return [Check::fail('fly api', $this->clean("Could not reach the Fly API: {$connectionException->getMessage()}"))];
         }
 
         return [match (true) {
             $response->successful() => Check::pass('fly api', "app [{$this->config['app']}]"),
-            $response->status() === 404 && $this->org() !== null => Check::pass('fly api', "app [{$this->config['app']}] will be created in org [{$this->org()}] on first use"),
+            $response->notFound() && $this->org() !== null => Check::pass('fly api', "app [{$this->config['app']}] will be created in org [{$this->org()}] on first use"),
             default => Check::fail('fly api', "The Fly API answered {$response->status()}. Check 'token' and 'app'."),
         }];
     }
@@ -76,7 +75,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $timeout = min($timeout, self::MAX_EXEC_TIMEOUT);
 
         try {
-            $response = $this->api($timeout + 15)->post($this->machineEndpoint('exec'), array_filter([
+            $response = Http::fly($this->config, timeout: $timeout + 15)->post($this->machineEndpoint('exec'), array_filter([
                 'command' => $command,
                 'timeout' => $timeout,
                 'stdin' => $input,
@@ -127,7 +126,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         }
 
         try {
-            $response = $this->api()->post($this->appPath('machines'), array_filter([
+            $response = Http::fly($this->config)->post($this->appPath('machines'), array_filter([
                 'name' => $this->machineName(),
                 'region' => $this->config['region'] ?? null,
                 'config' => $config,
@@ -158,7 +157,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function resume(): void
     {
-        $this->ensureOk($this->api()->post($this->machineEndpoint('start')), 'start');
+        $this->ensureOk(Http::fly($this->config)->post($this->machineEndpoint('start')), 'start');
         $this->waitFor('started');
     }
 
@@ -166,7 +165,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $action = ($this->config['stop'] ?? 'suspend') === 'stop' ? 'stop' : 'suspend';
 
-        $this->ensureOk($this->api()->post($this->machineEndpoint($action)), $action);
+        $this->ensureOk(Http::fly($this->config)->post($this->machineEndpoint($action)), $action);
         $this->waitFor($action === 'stop' ? 'stopped' : 'suspended');
     }
 
@@ -177,12 +176,12 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $volume = $this->machine()['config']['mounts'][0]['volume'] ?? null;
 
         $endpoint = $this->machineEndpoint('');
-        $this->ensureOk($this->api()->delete($endpoint.'?force=true'), 'destroy');
+        $this->ensureOk(Http::fly($this->config)->delete($endpoint.'?force=true'), 'destroy');
         $this->waitFor('destroyed', missingIsDone: true);
         $this->machineId = null;
 
         if (is_string($volume) && $volume !== '') {
-            $this->ensureOk($this->api()->delete($this->appPath("volumes/{$volume}")), 'delete volume');
+            $this->ensureOk(Http::fly($this->config)->delete($this->appPath("volumes/{$volume}")), 'delete volume');
         }
     }
 
@@ -194,9 +193,9 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         $id = $this->fixedMachine() ?? $this->machineId;
 
         if ($id !== null) {
-            $response = $this->api()->get($this->appPath("machines/{$id}"));
+            $response = Http::fly($this->config)->get($this->appPath("machines/{$id}"));
 
-            if ($response->status() === 404) {
+            if ($response->notFound()) {
                 return [];
             }
 
@@ -205,9 +204,9 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
             return (array) $response->json();
         }
 
-        $response = $this->api()->get($this->appPath('machines'));
+        $response = Http::fly($this->config)->get($this->appPath('machines'));
 
-        if ($response->status() === 404 && $this->org() !== null) {
+        if ($response->notFound() && $this->org() !== null) {
             return [];
         }
 
@@ -228,11 +227,11 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $app = (string) $this->config['app'];
 
-        if ($this->api()->get('/apps/'.rawurlencode($app))->status() !== 404) {
+        if (! Http::fly($this->config)->get('/apps/'.rawurlencode($app))->notFound()) {
             return;
         }
 
-        $response = $this->api()->post('/apps', ['app_name' => $app, 'org_slug' => $this->org()]);
+        $response = Http::fly($this->config)->post('/apps', ['app_name' => $app, 'org_slug' => $this->org()]);
 
         if ($response->status() !== 409) {
             $this->ensureOk($response, 'create app');
@@ -254,7 +253,7 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
             return null;
         }
 
-        $response = $this->api()->post($this->appPath('volumes'), array_filter([
+        $response = Http::fly($this->config)->post($this->appPath('volumes'), array_filter([
             'name' => $this->volumeName(),
             'region' => $this->config['region'] ?? null,
             'size_gb' => (int) $size,
@@ -272,16 +271,16 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
         }
 
         try {
-            $this->ensureOk($this->api()->delete($this->appPath("volumes/{$volume}")), 'delete volume');
+            $this->ensureOk(Http::fly($this->config)->delete($this->appPath("volumes/{$volume}")), 'delete volume');
         } catch (Throwable) {
         }
     }
 
     private function waitFor(string $state, bool $missingIsDone = false): void
     {
-        $response = $this->api(75)->get($this->machineEndpoint('wait'), ['state' => $state, 'timeout' => 60]);
+        $response = Http::fly($this->config, timeout: 75)->get($this->machineEndpoint('wait'), ['state' => $state, 'timeout' => 60]);
 
-        if ($missingIsDone && $response->status() === 404) {
+        if ($missingIsDone && $response->notFound()) {
             return;
         }
 
@@ -309,16 +308,6 @@ class FlyComputer extends MachineDriver implements Diagnosable, HasLifecycle
     private function appPath(string $path): string
     {
         return '/apps/'.rawurlencode((string) $this->config['app'])."/{$path}";
-    }
-
-    private function api(int $timeout = 30): PendingRequest
-    {
-        $token = (string) $this->config['token'];
-
-        return Http::baseUrl(self::API)
-            ->withHeaders(['Authorization' => str_starts_with($token, 'FlyV1 ') ? $token : "Bearer {$token}"])
-            ->acceptJson()
-            ->timeout($timeout);
     }
 
     protected function apiName(): string

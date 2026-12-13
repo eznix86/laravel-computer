@@ -17,7 +17,6 @@ use Eznix86\Computer\Exceptions\ComputerUnavailable;
 use Eznix86\Computer\Exceptions\MissingDependency;
 use Eznix86\Computer\Hosts\SshConnector;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
@@ -83,7 +82,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $this->ensureTag();
         $this->ensureFirewall();
 
-        $response = $this->api()->post('/droplets', array_filter([
+        $response = Http::digitalOcean($this->config)->post('/droplets', array_filter([
             'name' => $this->dropletName(),
             'region' => (string) ($this->config['region'] ?? 'fra1'),
             'size' => (string) ($this->config['size'] ?? 's-1vcpu-1gb'),
@@ -136,7 +135,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
     protected function remove(): void
     {
         $id = $this->id();
-        $this->ensureOk($this->api()->delete("/droplets/{$id}"), 'destroy');
+        $this->ensureOk(Http::digitalOcean($this->config)->delete("/droplets/{$id}"), 'destroy');
         $this->dropletId = null;
         $this->cached = null;
         $this->connection = null;
@@ -146,14 +145,14 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         }
 
         $this->removeFirewall();
-        $this->ensureOk($this->api()->delete('/tags/'.rawurlencode($this->tag())), 'delete tag');
+        $this->ensureOk(Http::digitalOcean($this->config)->delete('/tags/'.rawurlencode($this->tag())), 'delete tag');
         $this->removeSshKey();
     }
 
     private function apiCheck(): Check
     {
         try {
-            $response = $this->api(15)->get('/account');
+            $response = Http::digitalOcean($this->config, timeout: 15)->get('/account');
         } catch (ConnectionException $connectionException) {
             return Check::fail('digitalocean api', $this->clean("Could not reach the DigitalOcean API: {$connectionException->getMessage()}"));
         }
@@ -237,7 +236,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $deadline = Date::now()->addSeconds($this->bootTimeout());
 
         while (true) {
-            $response = $this->api()->get('/droplets', ['tag_name' => $this->tag(), 'per_page' => 200]);
+            $response = Http::digitalOcean($this->config)->get('/droplets', ['tag_name' => $this->tag(), 'per_page' => 200]);
             $this->ensureOk($response, 'list droplets');
             $droplets = array_values((array) $response->json('droplets'));
 
@@ -256,7 +255,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $id = $this->firewallId();
 
         if ($id !== null) {
-            $this->ensureOk($this->api()->delete("/firewalls/{$id}"), 'delete firewall');
+            $this->ensureOk(Http::digitalOcean($this->config)->delete("/firewalls/{$id}"), 'delete firewall');
         }
     }
 
@@ -267,7 +266,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $this->connection = null;
 
         try {
-            $this->api()->delete("/droplets/{$id}");
+            Http::digitalOcean($this->config)->delete("/droplets/{$id}");
         } catch (Throwable) {
         }
     }
@@ -275,18 +274,18 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
     private function removeSshKey(): void
     {
         $fingerprint = (string) $this->publicKey()->getFingerprint('md5');
-        $response = $this->api()->get("/account/keys/{$fingerprint}");
+        $response = Http::digitalOcean($this->config)->get("/account/keys/{$fingerprint}");
 
         $name = (string) $response->json('ssh_key.name');
 
         if ($response->successful() && in_array($name, [$this->sshKeyName($fingerprint), "laravel-computer {$fingerprint}"], true)) {
-            $this->ensureOk($this->api()->delete("/account/keys/{$fingerprint}"), 'delete ssh key');
+            $this->ensureOk(Http::digitalOcean($this->config)->delete("/account/keys/{$fingerprint}"), 'delete ssh key');
         }
     }
 
     private function action(string $type, string $expected): void
     {
-        $response = $this->api()->post("/droplets/{$this->id()}/actions", ['type' => $type]);
+        $response = Http::digitalOcean($this->config)->post("/droplets/{$this->id()}/actions", ['type' => $type]);
         $this->ensureOk($response, $type);
 
         $actionId = (int) $response->json('action.id');
@@ -294,7 +293,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $deadline = $started->copy()->addSeconds($this->actionTimeout());
 
         while (true) {
-            $poll = $this->api()->get("/actions/{$actionId}");
+            $poll = Http::digitalOcean($this->config)->get("/actions/{$actionId}");
             $this->ensureOk($poll, "{$type} status");
             $status = (string) $poll->json('action.status');
 
@@ -330,9 +329,9 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         }
 
         if ($this->dropletId !== null) {
-            $response = $this->api()->get("/droplets/{$this->dropletId}");
+            $response = Http::digitalOcean($this->config)->get("/droplets/{$this->dropletId}");
 
-            if ($response->status() === 404) {
+            if ($response->notFound()) {
                 $this->dropletId = null;
 
                 return $this->cached = [];
@@ -343,7 +342,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
             return $this->cached = (array) $response->json('droplet');
         }
 
-        $response = $this->api()->get('/droplets', ['tag_name' => $this->tag(), 'per_page' => 200]);
+        $response = Http::digitalOcean($this->config)->get('/droplets', ['tag_name' => $this->tag(), 'per_page' => 200]);
         $this->ensureOk($response, 'list droplets');
 
         foreach ((array) $response->json('droplets') as $droplet) {
@@ -367,11 +366,11 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $public = $this->publicKey();
         $fingerprint = (string) $public->getFingerprint('md5');
 
-        if ($this->api()->get("/account/keys/{$fingerprint}")->successful()) {
+        if (Http::digitalOcean($this->config)->get("/account/keys/{$fingerprint}")->successful()) {
             return $fingerprint;
         }
 
-        $response = $this->api()->post('/account/keys', [
+        $response = Http::digitalOcean($this->config)->post('/account/keys', [
             'name' => $this->sshKeyName($fingerprint),
             'public_key' => (string) $public->toString('OpenSSH'),
         ]);
@@ -396,7 +395,7 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
 
     private function ensureTag(): void
     {
-        $response = $this->api()->post('/tags', ['name' => $this->tag()]);
+        $response = Http::digitalOcean($this->config)->post('/tags', ['name' => $this->tag()]);
 
         if ($response->status() !== 422) {
             $this->ensureOk($response, 'create tag');
@@ -428,14 +427,14 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
         $id = $this->firewallId();
 
         $this->ensureOk(
-            $id === null ? $this->api()->post('/firewalls', $body) : $this->api()->put("/firewalls/{$id}", $body),
+            $id === null ? Http::digitalOcean($this->config)->post('/firewalls', $body) : Http::digitalOcean($this->config)->put("/firewalls/{$id}", $body),
             $id === null ? 'create firewall' : 'update firewall',
         );
     }
 
     private function firewallId(): ?string
     {
-        $response = $this->api()->get('/firewalls', ['per_page' => 200]);
+        $response = Http::digitalOcean($this->config)->get('/firewalls', ['per_page' => 200]);
         $this->ensureOk($response, 'list firewalls');
 
         foreach ((array) $response->json('firewalls') as $firewall) {
@@ -460,14 +459,6 @@ class DigitalOceanComputer extends MachineDriver implements Diagnosable, HasLife
     private function bootTimeout(): int
     {
         return (int) ($this->config['boot_timeout'] ?? 180);
-    }
-
-    private function api(int $timeout = 30): PendingRequest
-    {
-        return Http::baseUrl(self::API)
-            ->withToken((string) $this->config['token'])
-            ->acceptJson()
-            ->timeout($timeout);
     }
 
     private function sshKeyName(string $fingerprint): string

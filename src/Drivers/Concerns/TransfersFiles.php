@@ -8,6 +8,7 @@ use Closure;
 use Eznix86\Computer\Contracts\Computer;
 use Eznix86\Computer\Data\ExecOptions;
 use Eznix86\Computer\Exceptions\ComputerException;
+use Eznix86\Computer\Support\Script;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
@@ -17,53 +18,6 @@ use Symfony\Component\Mime\MimeTypes;
 
 trait TransfersFiles
 {
-    public const string TRANSFER_DOWNLOAD_SCRIPT = <<<'SH'
-        mkdir -p "$(dirname "$COMPUTER_TRANSFER_FILE")" || exit 1
-
-        if command -v curl > /dev/null 2>&1; then
-            curl -fsSL --retry 2 -o "$COMPUTER_TRANSFER_PART" "$COMPUTER_TRANSFER_URL"
-        elif command -v wget > /dev/null 2>&1; then
-            wget -q -O "$COMPUTER_TRANSFER_PART" "$COMPUTER_TRANSFER_URL"
-        else
-            echo "curl or wget is needed in the computer to download through a URL." >&2
-            false
-        fi
-
-        status=$?
-
-        if [ "$status" -eq 0 ]; then
-            received=$(wc -c < "$COMPUTER_TRANSFER_PART" | tr -d " ")
-            if [ "$received" != "$COMPUTER_TRANSFER_SIZE" ]; then
-                echo "Received $received bytes, but the disk has $COMPUTER_TRANSFER_SIZE." >&2
-                status=1
-            fi
-        fi
-
-        if [ "$status" -eq 0 ]; then
-            mv -f "$COMPUTER_TRANSFER_PART" "$COMPUTER_TRANSFER_FILE"
-        else
-            rm -f "$COMPUTER_TRANSFER_PART"
-            exit "$status"
-        fi
-        SH;
-
-    public const string TRANSFER_UPLOAD_SCRIPT = <<<'SH'
-        command -v curl > /dev/null 2>&1 || {
-            echo "curl is needed in the computer to upload through a URL." >&2
-            exit 127
-        }
-
-        set --
-        i=0
-        while [ "$i" -lt "${COMPUTER_TRANSFER_HEADER_COUNT:-0}" ]; do
-            eval "header=\$COMPUTER_TRANSFER_HEADER_$i"
-            set -- "$@" -H "$header"
-            i=$((i + 1))
-        done
-
-        curl -fsS --retry 2 -o /dev/null -X PUT -T "$COMPUTER_TRANSFER_PATH" "$@" "$COMPUTER_TRANSFER_URL"
-        SH;
-
     private const int TRANSFER_URL_MINUTES = 15;
 
     private const int TRANSFER_TIMEOUT = 600;
@@ -155,7 +109,7 @@ trait TransfersFiles
         $this->transferThroughUrl(
             $url,
             "download [{$source}] from disk [{$disk}]",
-            self::TRANSFER_DOWNLOAD_SCRIPT,
+            Script::contents('transfer-download'),
             env: [
                 'COMPUTER_TRANSFER_FILE' => $path,
                 'COMPUTER_TRANSFER_PART' => "{$path}.part",
@@ -180,7 +134,7 @@ trait TransfersFiles
         $this->transferThroughUrl(
             $upload['url'],
             "upload [{$path}] to disk [{$disk}]",
-            self::TRANSFER_UPLOAD_SCRIPT,
+            Script::contents('transfer-upload'),
             env: [
                 'COMPUTER_TRANSFER_PATH' => $path,
                 'COMPUTER_TRANSFER_HEADER_COUNT' => (string) count($headerSecrets),

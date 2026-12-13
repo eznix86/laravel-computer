@@ -5,4 +5,6 @@ parameters:
     level: 6
     paths:
         - src
+    bootstrapFiles:
+        - phpstan-bootstrap.php
     tmpDir: build/phpstan

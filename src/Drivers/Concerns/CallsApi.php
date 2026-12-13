@@ -42,6 +42,13 @@ trait CallsApi
         }
     }
 
+    protected function ensureOkUnlessMissing(Response $response, string $action): void
+    {
+        if (! $response->notFound()) {
+            $this->ensureOk($response, $action);
+        }
+    }
+
     protected function clean(string $message): string
     {
         $values = array_values(array_filter(
