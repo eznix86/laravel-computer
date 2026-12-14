@@ -49,6 +49,7 @@
         "rector/rector": "^2.9.3"
     },
     "suggest": {
+        "guzzlehttp/guzzle": "Required for cloud drivers (fly, daytona, sprites, digitalocean).",
         "laravel/ai": "Required for Computer::tools() and ->tools().",
         "phpseclib/phpseclib": "Required for the ssh driver and ssh hosts (^3.0)."
     },
@@ -77,6 +78,7 @@
         "sort-packages": true,
         "allow-plugins": {
             "pestphp/pest-plugin": true,
+            "php-http/discovery": true,
             "phpstan/extension-installer": true
         }
     },

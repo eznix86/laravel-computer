@@ -11,24 +11,12 @@ use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Support\NameNormalizer;
 use Eznix86\Computer\Support\PathGuard;
+use Eznix86\Computer\Support\Script;
 use Eznix86\Computer\Support\Shell;
+use Illuminate\Support\Str;
 
 abstract class MachineDriver extends Driver implements Disposable
 {
-    public const string WRITE_SCRIPT = 'mkdir -p "$(dirname "$1")" && head -c "$2" | base64 -d > "$1" && [ "$(wc -c < "$1" | tr -d " ")" = "$3" ]';
-
-    public const string LIST_SCRIPT = '[ -d "$1" ] || exit 2; for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$f" ] || [ -L "$f" ] || continue; n=${f##*/}; if [ -d "$f" ]; then printf "d\t0\t%s\n" "$n"; else printf "f\t%s\t%s\n" "$(wc -c < "$f" | tr -d " ")" "$n"; fi; done';
-
-    public const string APPEND_SCRIPT = 'mkdir -p "$(dirname "$1")" && head -c "$2" | base64 -d >> "$1"';
-
-    public const string COMMIT_SCRIPT = 'if [ "$(wc -c < "$1" | tr -d " ")" = "$2" ]; then mv -f "$1" "$3"; else rm -f "$1"; exit 1; fi';
-
-    public const string SIZE_SCRIPT = '[ -f "$1" ] && wc -c < "$1" | tr -d " "';
-
-    public const string CHUNK_SCRIPT = 'tail -c +"$2" "$1" | head -c "$3" | base64';
-
-    public const string EXISTS_SCRIPT = '[ -e "$1" ] || [ -L "$1" ]';
-
     protected bool $ready = false;
 
     /**
@@ -65,7 +53,13 @@ abstract class MachineDriver extends Driver implements Disposable
 
         $result = $this->inMachine(['base64', $this->machinePath($path)]);
 
-        throw_unless($result->successful(), ComputerException::class, "File [{$path}] does not exist.");
+        if (! $result->successful()) {
+            $stderr = trim($result->stderr);
+
+            throw_if($stderr === '' || Str::contains($stderr, 'no such file', ignoreCase: true), ComputerException::class, "File [{$path}] does not exist.");
+
+            throw new ComputerException("Could not read [{$path}]: {$stderr}");
+        }
 
         return base64_decode($result->stdout);
     }
@@ -80,7 +74,7 @@ abstract class MachineDriver extends Driver implements Disposable
 
         $encoded = base64_encode($contents);
         $result = $this->inMachine(
-            ['sh', '-c', self::WRITE_SCRIPT, 'sh', $this->machinePath($path), (string) strlen($encoded), (string) strlen($contents)],
+            Script::argv('write', $this->machinePath($path), strlen($encoded), strlen($contents)),
             $encoded,
         );
 
@@ -99,12 +93,12 @@ abstract class MachineDriver extends Driver implements Disposable
 
         foreach (str_split($contents, $chunk) as $piece) {
             $encoded = base64_encode($piece);
-            $result = $this->inMachine(['sh', '-c', self::APPEND_SCRIPT, 'sh', $part, (string) strlen($encoded)], $encoded);
+            $result = $this->inMachine(Script::argv('append', $part, strlen($encoded)), $encoded);
 
             throw_unless($result->successful(), ComputerException::class, $this->writeFailure($path, $result));
         }
 
-        $result = $this->inMachine(['sh', '-c', self::COMMIT_SCRIPT, 'sh', $part, (string) strlen($contents), $this->machinePath($path)]);
+        $result = $this->inMachine(Script::argv('commit', $part, strlen($contents), $this->machinePath($path)));
 
         throw_unless($result->successful(), ComputerException::class, $this->writeFailure($path, $result, 'the size on the computer does not match'));
     }
@@ -118,33 +112,40 @@ abstract class MachineDriver extends Driver implements Disposable
 
     private function readInChunks(string $path, int $chunk): string
     {
-        $size = $this->inMachine(['sh', '-c', self::SIZE_SCRIPT, 'sh', $this->machinePath($path)]);
+        $size = $this->inMachine(Script::argv('size', $this->machinePath($path)));
 
         throw_unless($size->successful(), ComputerException::class, "File [{$path}] does not exist.");
 
+        $expected = (int) trim($size->stdout);
         $contents = '';
 
-        for ($offset = 0; $offset < (int) trim($size->stdout); $offset += $chunk) {
-            $result = $this->inMachine(['sh', '-c', self::CHUNK_SCRIPT, 'sh', $this->machinePath($path), (string) ($offset + 1), (string) $chunk]);
+        for ($offset = 0; $offset < $expected; $offset += $chunk) {
+            $result = $this->inMachine(Script::argv('chunk', $this->machinePath($path), $offset + 1, $chunk));
 
             throw_unless($result->successful(), ComputerException::class, "Could not read [{$path}]: ".trim($result->stderr));
 
             $contents .= base64_decode($result->stdout);
         }
 
+        throw_if(
+            strlen($contents) !== $expected,
+            ComputerException::class,
+            "Could not read [{$path}]: expected {$expected} bytes, got ".strlen($contents).'.',
+        );
+
         return $contents;
     }
 
     protected function listDirectory(string $path): array
     {
-        $result = $this->inMachine(['sh', '-c', self::LIST_SCRIPT, 'sh', $this->machinePath($path)]);
+        $result = $this->inMachine(Script::argv('list', $this->machinePath($path)));
 
         throw_unless($result->successful(), ComputerException::class, "Directory [{$path}] does not exist.");
 
         $entries = [];
 
-        foreach (array_filter(explode("\n", $result->stdout)) as $line) {
-            [$type, $size, $name] = explode("\t", $line, 3);
+        foreach (array_filter(explode("\0", $result->stdout), fn (string $record): bool => $record !== '') as $record) {
+            [$type, $size, $name] = explode("\t", $record, 3);
             $relative = $this->joinPath($path, $name);
             $entries[] = $type === 'd'
                 ? new FileEntry($relative, FileEntry::DIRECTORY)
@@ -156,12 +157,18 @@ abstract class MachineDriver extends Driver implements Disposable
 
     protected function pathExists(string $path): bool
     {
-        return $this->inMachine(['sh', '-c', self::EXISTS_SCRIPT, 'sh', $this->machinePath($path)])->successful();
+        return $this->inMachine(Script::argv('exists', $this->machinePath($path)))->successful();
     }
 
     protected function deletePath(string $path): void
     {
-        $this->inMachine(['rm', '-rf', '--', $this->machinePath($path)]);
+        $result = $this->inMachine(['rm', '-rf', '--', $this->machinePath($path)]);
+
+        throw_unless(
+            $result->successful(),
+            ComputerException::class,
+            "Could not delete [{$path}]: ".(trim($result->stderr) ?: 'no error output')." (exit code {$result->exitCode}).",
+        );
     }
 
     public function status(): Status

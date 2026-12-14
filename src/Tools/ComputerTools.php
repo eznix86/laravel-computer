@@ -19,6 +19,7 @@ final class ComputerTools
         'read_file' => ReadFileTool::class,
         'write_file' => WriteFileTool::class,
         'list_files' => ListFilesTool::class,
+        'delete_file' => DeleteFileTool::class,
     ];
 
     /**
@@ -65,13 +66,15 @@ final class ComputerTools
         $enabled = array_values((array) config('computer.tools.enabled', array_keys(self::TOOLS)));
         $names = $only ?? $enabled;
 
-        if ($unknown = array_diff($names, $enabled)) {
+        $unknown = array_diff($names, $enabled);
+
+        if ($unknown !== []) {
             throw new ComputerException('Tools ['.implode(', ', $unknown).'] are not enabled in computer.tools.enabled.');
         }
 
         $maxOutput = (int) config('computer.tools.max_output', 20_000);
 
-        return array_map(function (string $tool) use ($computers, $as, $description, $multiple, $maxOutput): BashTool|ReadFileTool|WriteFileTool|ListFilesTool {
+        return array_map(function (string $tool) use ($computers, $as, $description, $multiple, $maxOutput): ComputerTool {
             $class = self::TOOLS[$tool] ?? throw new ComputerException("Tool [{$tool}] does not exist.");
 
             return new $class($computers, $multiple, $as, $description, $maxOutput);

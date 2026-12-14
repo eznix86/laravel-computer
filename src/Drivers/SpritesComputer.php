@@ -8,17 +8,19 @@ use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
+use Eznix86\Computer\Drivers\Concerns\CallsApi;
 use Eznix86\Computer\Drivers\Concerns\StartsAndStops;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
+use Eznix86\Computer\Support\Script;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Throwable;
 
 class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 {
+    use CallsApi;
     use StartsAndStops;
 
     public const string API = 'https://api.sprites.dev';
@@ -26,8 +28,6 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public const string DEFAULT_ROOT = '/home/sprite';
 
     public const array RUNTIMES = ['default', 'dev', 'dedicated'];
-
-    public const string WRAPPER = 'b=$1; t=$2; shift 2; i=/dev/null; [ -f "$b.in" ] && i=$b.in; timeout -s KILL "$t" "$@" <"$i" >"$b.out" 2>"$b.err"; echo $? >"$b.code"';
 
     /**
      * @param  array<string, mixed>  $config
@@ -46,9 +46,9 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     public function diagnose(): array
     {
         try {
-            $response = $this->api(15)->get('/v1/sprites');
+            $response = Http::sprites($this->config, timeout: 15)->get('/v1/sprites');
         } catch (ConnectionException $connectionException) {
-            return [Check::fail('sprites api', "Could not reach the Sprites API: {$connectionException->getMessage()}")];
+            return [Check::fail('sprites api', $this->clean("Could not reach the Sprites API: {$connectionException->getMessage()}"))];
         }
 
         return [match (true) {
@@ -78,9 +78,9 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
             }
 
             try {
-                $response = $this->api($timeout + 15)->post($this->spritePath('exec').'?'.$this->commandQuery($command, $base, $timeout));
-            } catch (ConnectionException) {
-                return new ProcessResult('', '', 124, true);
+                $response = Http::sprites($this->config, timeout: $timeout + 15)->post($this->spritePath('exec').'?'.$this->commandQuery($command, $base, $timeout));
+            } catch (ConnectionException $connectionException) {
+                return $this->timeoutOrFail($connectionException);
             }
 
             $this->ensureOk($response, 'exec');
@@ -101,7 +101,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     protected function provision(): void
     {
-        $response = $this->api()->post('/v1/sprites', array_filter([
+        $response = Http::sprites($this->config)->post('/v1/sprites', array_filter([
             'name' => $this->spriteName(),
             'runtime' => $this->config['runtime'] ?? null,
         ], filled(...)));
@@ -128,18 +128,14 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
         throw_if(($sprite['status'] ?? null) === 'error', ComputerUnavailable::class, "Sprite [{$this->spriteName()}] is in an error state.");
 
-        $this->ensureOk($this->api(60)->post($this->spritePath('exec').'?cmd=true'), 'start');
+        $this->ensureOk(Http::sprites($this->config, timeout: 60)->post($this->spritePath('exec').'?cmd=true'), 'start');
     }
 
     protected function halt(): void {}
 
     protected function remove(): void
     {
-        $response = $this->api()->delete($this->spritePath(''));
-
-        if ($response->status() !== 404) {
-            $this->ensureOk($response, 'delete sprite');
-        }
+        $this->ensureOkUnlessMissing(Http::sprites($this->config)->delete($this->spritePath('')), 'delete sprite');
 
         for ($attempt = 0; $attempt < 30 && $this->sprite() !== null; $attempt++) {
             Sleep::sleep(1);
@@ -196,7 +192,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     {
         $this->ensureReady();
 
-        $this->ensureOk($this->api()->delete($this->spritePath('fs/delete'), ['path' => $this->machinePath($path), 'recursive' => true]), 'delete');
+        $this->ensureOkUnlessMissing(Http::sprites($this->config)->delete($this->spritePath('fs/delete'), ['path' => $this->machinePath($path), 'recursive' => true]), 'delete');
     }
 
     private function ensureReady(): void
@@ -211,9 +207,9 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function entries(string $directory): ?array
     {
-        $response = $this->api()->get($this->spritePath('fs/list'), ['path' => $directory]);
+        $response = Http::sprites($this->config)->get($this->spritePath('fs/list'), ['path' => $directory]);
 
-        if ($response->status() === 404) {
+        if ($response->notFound()) {
             return null;
         }
 
@@ -224,9 +220,9 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     private function fetch(string $path): ?string
     {
-        $response = $this->api(120)->get($this->spritePath('fs/read'), ['path' => $path]);
+        $response = Http::sprites($this->config, timeout: 120)->get($this->spritePath('fs/read'), ['path' => $path]);
 
-        if ($response->status() === 404) {
+        if ($response->notFound()) {
             return null;
         }
 
@@ -237,7 +233,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
 
     private function put(string $path, string $contents, ?string $mode = null): void
     {
-        $response = $this->api(120)
+        $response = Http::sprites($this->config, timeout: 120)
             ->withBody($contents, 'application/octet-stream')
             ->put($this->spritePath('fs/write').'?'.http_build_query(array_filter(['path' => $path, 'mode' => $mode])));
 
@@ -249,8 +245,8 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
     private function cleanup(string $base): void
     {
         try {
-            $this->api(15)->delete($this->spritePath('fs/delete'), ['path' => "{$base}.*"]);
-        } catch (ConnectionException) {
+            Http::sprites($this->config, timeout: 15)->delete($this->spritePath('fs/delete'), ['path' => "{$base}.*"]);
+        } catch (Throwable) {
         }
     }
 
@@ -259,7 +255,7 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function commandQuery(array $command, string $base, int $timeout): string
     {
-        $argv = ['sh', '-c', self::WRAPPER, 'sh', $base, (string) max($timeout, 1), ...$command];
+        $argv = [...Script::argv('sprites-wrapper', $base, max($timeout, 1)), ...$command];
 
         return implode('&', array_map(fn (string $arg): string => 'cmd='.rawurlencode($arg), $argv));
     }
@@ -269,9 +265,9 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
      */
     private function sprite(): ?array
     {
-        $response = $this->api()->get($this->spritePath(''));
+        $response = Http::sprites($this->config)->get($this->spritePath(''));
 
-        if ($response->status() === 404) {
+        if ($response->notFound()) {
             return null;
         }
 
@@ -298,17 +294,13 @@ class SpritesComputer extends MachineDriver implements Diagnosable, HasLifecycle
         return rtrim('/v1/sprites/'.rawurlencode($this->spriteName()).'/'.$path, '/');
     }
 
-    private function api(int $timeout = 30): PendingRequest
+    protected function apiName(): string
     {
-        return Http::baseUrl(rtrim((string) ($this->config['url'] ?? self::API), '/'))
-            ->withToken((string) $this->config['token'])
-            ->timeout($timeout);
+        return 'Sprites';
     }
 
-    private function ensureOk(Response $response, string $action): void
+    protected function apiSecrets(): array
     {
-        if ($response->failed()) {
-            throw new ComputerUnavailable("Sprites {$action} failed ({$response->status()}): ".$response->body());
-        }
+        return [$this->config['token'] ?? null];
     }
 }

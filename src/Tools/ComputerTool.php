@@ -7,6 +7,7 @@ use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Support\OutputTruncator;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use InvalidArgumentException;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
 use Stringable;
@@ -67,14 +68,18 @@ abstract class ComputerTool implements Tool
 
     public function handle(Request $request): Stringable|string
     {
+        $computer = null;
+
         try {
             $computer = $this->computer($request);
-            $output = $computer->redact($this->perform($computer, $request));
+            $output = $this->perform($computer, $request);
         } catch (ComputerException $computerException) {
-            $output = isset($computer) ? $computer->redact($this->error($computerException)) : $this->error($computerException);
+            $output = $this->error($computerException);
+        } catch (InvalidArgumentException $invalidArgumentException) {
+            $output = 'Error: '.$invalidArgumentException->getMessage();
         }
 
-        return OutputTruncator::truncate($output, $this->maxOutput);
+        return OutputTruncator::truncate($computer instanceof Computer ? $computer->redact($output) : $output, $this->maxOutput);
     }
 
     protected function error(ComputerException $e): string

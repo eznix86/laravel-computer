@@ -45,8 +45,9 @@ class FakeUnkernel
         $workspace = explode(':', $argv[array_search('--mount', $argv, true) + 1])[0];
         $control = "{$workspace}/.computer";
         $script = $host->get("{$control}/run.sh");
-        preg_match('/\n\{\n(.*)\n\} > /s', $script, $matches);
-        $command = $matches[1] ?? '';
+        $marker = "exec > /workspace/.computer/out 2> /workspace/.computer/err < /dev/null\n";
+        $pos = strpos($script, $marker);
+        $command = $pos === false ? '' : rtrim(substr($script, $pos + strlen($marker)), "\n");
 
         $this->boots[] = ['command' => $command, 'script' => $script, 'argv' => $argv];
         $host->put($workspace.'.img', 'disk');

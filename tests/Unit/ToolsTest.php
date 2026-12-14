@@ -191,3 +191,72 @@ it('names the root of the computer in the tool descriptions, so the model writes
     expect((string) $single->description())->toContain('Paths are relative to /workspace. Keep every file inside it.')
         ->and((string) $multiple->description())->toContain("Paths are relative to each computer's root (box: /workspace, vm: /srv/app).");
 });
+
+it('scrubs invalid utf-8 bytes from bash tool output', function (): void {
+    Computer::fake()->expect('cat bin', stdout: "ok\xff\xfe\x80done");
+
+    $output = (string) toolNamed(Computer::tools(), 'bash')->handle(new Request(['command' => 'cat bin']));
+
+    expect(mb_check_encoding($output, 'UTF-8'))->toBeTrue()
+        ->and(json_encode($output))->not->toBeFalse()
+        ->and($output)->toContain('ok', 'done');
+});
+
+it('passes and clamps optional bash timeout in exec options', function (): void {
+    $fake = Computer::fake();
+    $bash = toolNamed(Computer::tools(), 'bash');
+
+    expect(schemaOf($bash)['timeout'])->toMatchArray(['type' => 'integer', 'minimum' => 1, 'maximum' => 300]);
+
+    $bash->handle(new Request(['command' => 'default']));
+    $bash->handle(new Request(['command' => 'bounded', 'timeout' => 45]));
+    $bash->handle(new Request(['command' => 'too-low', 'timeout' => 0]));
+    $bash->handle(new Request(['command' => 'too-high', 'timeout' => 999]));
+
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => $command === 'default' && $options->timeout === null);
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => $command === 'bounded' && $options->timeout === 45);
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => $command === 'too-low' && $options->timeout === 1);
+    $fake->assertExecuted(fn (string $command, FakeComputer $computer, ExecOptions $options): bool => $command === 'too-high' && $options->timeout === 300);
+});
+
+it('reads line slices with optional offset and limit', function (): void {
+    Computer::fake();
+    Computer::on()->write('lines.txt', "line 1\nline 2\nline 3\nline 4\nline 5");
+
+    $read = toolNamed(Computer::tools(), 'read_file');
+
+    expect(schemaOf($read))->toHaveKeys(['path', 'offset', 'limit'])
+        ->and((string) $read->handle(new Request(['path' => 'lines.txt', 'offset' => 2, 'limit' => 2])))->toBe("line 2\nline 3")
+        ->and((string) $read->handle(new Request(['path' => 'lines.txt', 'offset' => 4])))->toBe("line 4\nline 5")
+        ->and((string) $read->handle(new Request(['path' => 'lines.txt', 'limit' => 2])))->toBe("line 1\nline 2")
+        ->and((string) $read->handle(new Request(['path' => 'lines.txt', 'offset' => 99])))->toBeEmpty()
+        ->and((string) $read->handle(new Request(['path' => 'lines.txt'])))->toBe("line 1\nline 2\nline 3\nline 4\nline 5");
+});
+
+it('returns invalid argument exceptions as error text', function (): void {
+    Computer::fake();
+    Computer::on()->write('lines.txt', "a\nb");
+
+    $read = toolNamed(Computer::tools(), 'read_file');
+
+    expect((string) $read->handle(new Request(['path' => 'lines.txt', 'offset' => 0])))->toBe('Error: Parameter [offset] must be an integer greater than 0.')
+        ->and((string) $read->handle(new Request(['path' => 'lines.txt', 'limit' => -1])))->toBe('Error: Parameter [limit] must be an integer greater than 0.');
+});
+
+it('deletes a file through the enabled delete_file tool and refuses a path outside the root', function (): void {
+    $fake = Computer::fake();
+    $computer = Computer::on();
+    $computer->write('tmp/old.txt', 'bye');
+
+    config()->set('computer.tools.enabled', ['bash', 'read_file', 'write_file', 'list_files', 'delete_file']);
+
+    $tools = $computer->tools();
+    $delete = toolNamed($tools, 'delete_file');
+
+    expect(array_keys(schemaOf($delete)))->toBe(['path'])
+        ->and((string) $delete->handle(new Request(['path' => 'tmp/old.txt'])))->toBe('Deleted tmp/old.txt')
+        ->and($computer->exists('tmp/old.txt'))->toBeFalse()
+        ->and((string) $delete->handle(new Request(['path' => '../etc/passwd'])))->toStartWith('Error: Path [../etc/passwd] is outside');
+
+    $fake->assertDeleted('tmp/old.txt');
+});

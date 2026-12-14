@@ -8,6 +8,7 @@ final class OutputTruncator
 {
     public static function truncate(string $output, int $max): string
     {
+        $output = mb_scrub($output, 'UTF-8');
         $length = mb_strlen($output);
 
         if ($max <= 0 || $length <= $max) {

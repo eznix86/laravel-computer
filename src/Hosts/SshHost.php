@@ -2,6 +2,7 @@
 
 namespace Eznix86\Computer\Hosts;
 
+use Eznix86\Computer\Contracts\DetectsLinks;
 use Eznix86\Computer\Contracts\Host;
 use Eznix86\Computer\Data\FileEntry;
 use Eznix86\Computer\Data\ProcessResult;
@@ -14,11 +15,16 @@ use phpseclib3\Net\SFTP;
 use phpseclib3\Net\SSH2;
 use RuntimeException;
 
-class SshHost implements Host
+class SshHost implements DetectsLinks, Host
 {
     private const int SFTP_DIRECTORY = 2;
 
-    private static bool $warnedAboutFingerprint = false;
+    private const int SFTP_SYMLINK = 3;
+
+    /**
+     * @var array<string, true>
+     */
+    private static array $warnedHosts = [];
 
     private ?SFTP $connection = null;
 
@@ -38,12 +44,25 @@ class SshHost implements Host
         $timedOut = $ssh->isTimeout();
 
         if ($timedOut) {
+            $ssh->disconnect();
             $this->connection = null;
 
             return new ProcessResult($stdout, $stderr, 124, true);
         }
 
-        return new ProcessResult($stdout, $stderr, (int) $ssh->getExitStatus());
+        $exitStatus = $ssh->getExitStatus();
+
+        if ($exitStatus === false) {
+            if (! $ssh->isConnected()) {
+                $this->connection = null;
+
+                throw new ComputerUnavailable('SSH connection closed before the command returned an exit status.');
+            }
+
+            return new ProcessResult($stdout, $stderr, 1);
+        }
+
+        return new ProcessResult($stdout, $stderr, (int) $exitStatus);
     }
 
     private function execWithInput(SSH2 $ssh, string $line, string $input): string
@@ -89,7 +108,7 @@ class SshHost implements Host
     public function delete(string $path): void
     {
         if ($this->exists($path)) {
-            $this->connection()->delete($path, true);
+            throw_unless($this->connection()->delete($path, true), ComputerException::class, "Could not delete [{$path}] over SFTP.");
         }
     }
 
@@ -107,7 +126,9 @@ class SshHost implements Host
                 continue;
             }
 
-            $isDirectory = ($attributes['type'] ?? null) === self::SFTP_DIRECTORY;
+            $type = $attributes['type'] ?? null;
+            $isDirectory = $type === self::SFTP_DIRECTORY
+                || ($type === self::SFTP_SYMLINK && $sftp->is_dir(rtrim($path, '/').'/'.$name));
             $entries[] = $isDirectory
                 ? new FileEntry((string) $name, FileEntry::DIRECTORY)
                 : new FileEntry((string) $name, FileEntry::FILE, isset($attributes['size']) ? (int) $attributes['size'] : null);
@@ -131,6 +152,11 @@ class SshHost implements Host
         return $result->successful() && $real !== '' && $this->exists($real) ? $real : null;
     }
 
+    public function isLink(string $path): bool
+    {
+        return $this->connection()->is_link($path);
+    }
+
     private function connection(): SFTP
     {
         if ($this->connection?->isConnected()) {
@@ -142,7 +168,7 @@ class SshHost implements Host
         throw_if($host === '', ComputerUnavailable::class, 'SSH connection needs a host.');
 
         $connectTimeout = (int) ($this->config['connect_timeout'] ?? 10);
-        $sftp = new SFTP($host, (int) ($this->config['port'] ?? 22), $connectTimeout);
+        $sftp = $this->openSftp($host, (int) ($this->config['port'] ?? 22), $connectTimeout);
         $sftp->disableStatCache();
         $sftp->setTimeout($connectTimeout);
 
@@ -159,6 +185,11 @@ class SshHost implements Host
         return $this->connection = $sftp;
     }
 
+    protected function openSftp(string $host, int $port, int $timeout): SFTP
+    {
+        return new SFTP($host, $port, $timeout);
+    }
+
     private function verifyHostKey(SFTP $sftp, string $host): void
     {
         $expected = $this->config['fingerprint'] ?? null;
@@ -166,9 +197,9 @@ class SshHost implements Host
 
         throw_if($key === false, ComputerUnavailable::class, "Could not reach SSH host [{$host}].");
 
-        if ($expected === null || $expected === '') {
-            if (! self::$warnedAboutFingerprint) {
-                self::$warnedAboutFingerprint = true;
+        if (blank($expected)) {
+            if (! isset(self::$warnedHosts[$host])) {
+                self::$warnedHosts[$host] = true;
                 Log::warning("SSH host [{$host}] is not pinned. Set a 'fingerprint' to verify its host key.");
             }
 

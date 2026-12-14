@@ -82,7 +82,7 @@ return [
             'timeout' => 120,
         ],
 
-        // An existing machine you can SSH into. Commands are jailed to root.
+        // An existing machine you can SSH into. File operations are jailed to root; shell commands start in root.
         'server' => [
             'driver' => 'ssh',
             'host' => env('COMPUTER_SSH_HOST'),
@@ -105,6 +105,9 @@ return [
             'network' => 'none',      // none | bridge | a network name
             'memory' => '1g',
             'cpus' => 1,
+            'pids_limit' => 256,      // max processes in the container, null for no limit
+            'cap_drop' => ['ALL'],    // Linux capabilities to drop, [] to keep the image defaults
+            'no_new_privileges' => true, // block setuid binaries from gaining privileges
             'idle_stop' => null,      // seconds without activity before stop(), null to keep it running
             'timeout' => 60,
         ],
@@ -181,6 +184,11 @@ return [
             'runtime_class' => null,  // e.g. gvisor or kata
             'resources' => [
                 'limits' => ['cpu' => '1', 'memory' => '1Gi'],
+            ],
+            'empty_dir_size' => '1Gi', // workspace size limit, null for no limit (the pod is evicted above it)
+            'security_context' => [   // container securityContext, replaces the default below
+                'allowPrivilegeEscalation' => false,
+                'capabilities' => ['drop' => ['ALL']],
             ],
             'root' => '/workspace',
             'timeout' => 60,

@@ -8,6 +8,7 @@ use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Doctor\Check;
 use Eznix86\Computer\Exceptions\ComputerUnavailable;
+use Illuminate\Support\Str;
 use stdClass;
 
 class KubernetesComputer extends MachineDriver implements Diagnosable
@@ -37,6 +38,8 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
      */
     public function manifest(): array
     {
+        $sizeLimit = $this->config['empty_dir_size'] ?? null;
+
         $spec = [
             'restartPolicy' => 'Always',
             'automountServiceAccountToken' => false,
@@ -46,9 +49,16 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
                 'command' => ['sleep', 'infinity'],
                 'workingDir' => $this->root(),
                 'resources' => $this->config['resources'] ?? null,
+                'securityContext' => $this->config['security_context'] ?? [
+                    'allowPrivilegeEscalation' => false,
+                    'capabilities' => ['drop' => ['ALL']],
+                ],
                 'volumeMounts' => [['name' => 'workspace', 'mountPath' => $this->root()]],
             ])],
-            'volumes' => [['name' => 'workspace', 'emptyDir' => new stdClass]],
+            'volumes' => [[
+                'name' => 'workspace',
+                'emptyDir' => filled($sizeLimit) ? ['sizeLimit' => (string) $sizeLimit] : new stdClass,
+            ]],
         ];
 
         if (filled($this->config['runtime_class'] ?? null)) {
@@ -92,18 +102,44 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
 
     protected function currentStatus(): Status
     {
-        $result = $this->host->run([...$this->kubectl(), 'get', 'pod', $this->pod(), '-o', 'jsonpath={.status.phase}']);
-
-        return match (true) {
-            ! $result->successful() => Status::Missing,
-            trim($result->stdout) === 'Running' => Status::Running,
+        return match ($this->podPhase()) {
+            null => Status::Missing,
+            'Running' => Status::Running,
             default => Status::Stopped,
         };
     }
 
     protected function resume(): void
     {
+        $phase = $this->podPhase();
+
+        throw_if($phase === 'Failed', ComputerUnavailable::class, "Pod [{$this->pod()}] failed, so its workspace is lost. Delete the computer to start again.");
+
+        if ($phase === 'Succeeded') {
+            $this->remove();
+            $this->provision();
+
+            return;
+        }
+
         $this->waitUntilReady();
+    }
+
+    private function podPhase(): ?string
+    {
+        $result = $this->host->run([...$this->kubectl(), 'get', 'pod', $this->pod(), '-o', 'jsonpath={.status.phase}']);
+
+        if (! $result->successful()) {
+            $stderr = trim($result->stderr);
+
+            if (Str::contains($stderr, ['NotFound', 'not found'], ignoreCase: true)) {
+                return null;
+            }
+
+            throw new ComputerUnavailable("kubectl get failed for pod [{$this->pod()}]: ".($stderr ?: 'no error output'));
+        }
+
+        return trim($result->stdout);
     }
 
     protected function remove(): void
@@ -125,9 +161,7 @@ class KubernetesComputer extends MachineDriver implements Diagnosable
     {
         $result = $this->host->run([...$this->kubectl(), ...$arguments], $input, 300);
 
-        if (! $result->successful()) {
-            throw new ComputerUnavailable("kubectl {$arguments[0]} failed for pod [{$this->pod()}]: ".trim($result->stderr));
-        }
+        throw_unless($result->successful(), ComputerUnavailable::class, "kubectl {$arguments[0]} failed for pod [{$this->pod()}]: ".trim($result->stderr));
     }
 
     /**

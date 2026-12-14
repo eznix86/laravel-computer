@@ -29,6 +29,9 @@ it('creates one container per name on first use', function (): void {
         '--network', 'none',
         '--memory', '1g',
         '--cpus', '1',
+        '--pids-limit', '256',
+        '--security-opt=no-new-privileges',
+        '--cap-drop=ALL',
         '-w', '/workspace',
         'ubuntu:26.04',
         'sleep', 'infinity',
@@ -103,4 +106,43 @@ it('runs in the root when the cwd is the absolute root path a model sees in pwd'
     Computer::on('docker')->exec('ls', new ExecOptions(cwd: '/workspace/src'));
 
     expect(end($this->host->runs)['input'])->toBe("cd '/workspace/src' || exit 1\nls");
+});
+
+it('allows overriding hardening defaults through config', function (): void {
+    config()->set('computer.computers.docker.pids_limit', 512);
+    config()->set('computer.computers.docker.no_new_privileges', false);
+    config()->set('computer.computers.docker.cap_drop', ['NET_RAW']);
+
+    Computer::on('docker', 'custom')->exec('ls');
+
+    $args = $this->docker->created['computer-docker-custom'];
+
+    expect($args)->toContain('--pids-limit', '512', '--cap-drop=NET_RAW')
+        ->and($args)->not->toContain('--security-opt=no-new-privileges')
+        ->and($args)->not->toContain('--cap-drop=ALL');
+});
+
+it('throws when docker inspect fails with a daemon error instead of reporting missing', function (): void {
+    $this->host->handle(fn (): ProcessResult => new ProcessResult('', 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock', 1));
+
+    Computer::on('docker')->status();
+})->throws(ComputerUnavailable::class, 'Cannot connect to the Docker daemon');
+
+it('treats No such container from docker inspect as missing', function (): void {
+    $this->host->handle(fn (): ProcessResult => new ProcessResult('', 'Error response from daemon: No such container: computer-docker-default', 1));
+
+    expect(Computer::on('docker')->status())->toBe(Status::Missing);
+});
+
+it('reports a paused container as suspended and unpauses it on resume', function (): void {
+    $this->docker->containers['computer-docker-team-1'] = 'paused';
+    $computer = Computer::on('docker', 'team-1');
+
+    expect($computer->status())->toBe(Status::Suspended);
+
+    $computer->exec('ls');
+
+    expect($this->docker->containers['computer-docker-team-1'])->toBe('running')
+        ->and($this->host->commands())->toContain(['docker', 'unpause', 'computer-docker-team-1'])
+        ->and($this->host->commands())->not->toContain(['docker', 'start', 'computer-docker-team-1']);
 });

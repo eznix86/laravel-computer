@@ -82,6 +82,8 @@ class FakeComputer extends Driver implements HasLifecycle
                 unset($this->files[$file]);
             }
         }
+
+        $this->fake->recordDelete($this, $path);
     }
 
     public function status(): Status
@@ -97,11 +99,15 @@ class FakeComputer extends Driver implements HasLifecycle
     public function stop(): void
     {
         $this->status = Status::Stopped;
+
+        $this->forgetIdle();
     }
 
     public function destroy(): void
     {
         $this->files = [];
         $this->status = Status::Missing;
+
+        $this->forgetIdle();
     }
 }

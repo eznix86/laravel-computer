@@ -45,6 +45,10 @@ class FakeDigitalOceanApi
 
     public ?int $failWith = null;
 
+    public ?string $failBody = null;
+
+    public bool $failDropletDelete = false;
+
     private int $nextId = 1000;
 
     public static function install(): self
@@ -70,7 +74,7 @@ class FakeDigitalOceanApi
     public function handle(Request $request): mixed
     {
         if ($this->failWith !== null) {
-            return Http::response(['id' => 'unauthorized', 'message' => 'Unable to authenticate you.'], $this->failWith);
+            return Http::response($this->failBody ?? ['id' => 'unauthorized', 'message' => 'Unable to authenticate you.'], $this->failWith);
         }
 
         $path = substr((string) parse_url($request->url(), PHP_URL_PATH), strlen('/v2'));
@@ -165,7 +169,8 @@ class FakeDigitalOceanApi
      */
     private function addKey(array $data): mixed
     {
-        $fingerprint = str_replace('laravel-computer ', '', (string) ($data['name'] ?? 'added-'.count($this->keys)));
+        $parts = explode(' ', (string) ($data['name'] ?? 'added-'.count($this->keys)));
+        $fingerprint = end($parts);
         $this->keys[$fingerprint] = $data + ['fingerprint' => $fingerprint];
 
         return Http::response(['ssh_key' => $this->keys[$fingerprint]], 201);
@@ -189,6 +194,10 @@ class FakeDigitalOceanApi
         }
 
         if ($method === 'DELETE') {
+            if ($this->failDropletDelete) {
+                return Http::failedConnection('Connection refused');
+            }
+
             unset($this->droplets[$id]);
 
             return Http::response(null, 204);

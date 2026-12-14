@@ -14,6 +14,10 @@ final class IdleTracker
 
     public static function touch(string $computer, ?string $name, int $idleStop): void
     {
+        if ($idleStop <= 0) {
+            return;
+        }
+
         self::cache()->put(self::lastUsedKey($computer, $name), now()->getTimestamp(), $idleStop + self::ARMED_GRACE);
 
         if (self::cache()->add(self::armedKey($computer, $name), true, $idleStop + self::ARMED_GRACE)) {

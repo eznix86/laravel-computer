@@ -71,6 +71,38 @@ it('forgets memory instances when the computer object goes away', function (): v
         ->and($this->scratch.'/mem')->not->toBeDirectory();
 });
 
+it('shares the in-memory filesystem when withEnv or withSecrets is called before first use', function (): void {
+    $computer = Computer::build(ComputerConfigFactory::new()->bashbox($this->scratch.'/mem', 'memory')->make());
+
+    $withEnv = $computer->withEnv(['APP_ENV' => 'test']);
+    $withSecrets = $computer->withSecrets(['TOKEN' => 'secret']);
+
+    $withEnv->write('from-env.txt', 'one');
+    $withSecrets->write('from-secrets.txt', 'two');
+
+    expect($computer->read('from-env.txt'))->toBe('one')
+        ->and($computer->read('from-secrets.txt'))->toBe('two')
+        ->and($withEnv->read('from-secrets.txt'))->toBe('two');
+});
+
+it('shares the overlay upper layer when withEnv is called before first use', function (): void {
+    mkdir($lower = $this->scratch.'/lower-clone');
+    file_put_contents("{$lower}/README.md", 'base');
+    $computer = Computer::build(ComputerConfigFactory::new()->bashbox($this->scratch.'/x', 'overlay')->make(['overlay' => $lower]));
+
+    $scoped = $computer->withEnv(['APP_ENV' => 'test']);
+    $scoped->write('README.md', 'updated');
+
+    expect($computer->read('README.md'))->toBe('updated');
+});
+
+it('does not create the read-write root directory when withEnv is called before first use', function (): void {
+    $computer = Computer::on('local', 'lazy-root');
+    $computer->withEnv(['APP_ENV' => 'test']);
+
+    expect($computer->status())->toBe(Status::Missing);
+});
+
 it('reads from the overlay directory and keeps writes in memory', function (): void {
     mkdir($lower = $this->scratch.'/lower');
     file_put_contents("{$lower}/README.md", 'base');

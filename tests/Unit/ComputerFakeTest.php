@@ -1,12 +1,17 @@
 <?php
 
+use Eznix86\Computer\Data\ExecOptions;
+use Eznix86\Computer\Data\ExecResult;
+use Eznix86\Computer\Data\Status;
 use Eznix86\Computer\Drivers\BashboxComputer;
 use Eznix86\Computer\Events\CommandExecuting;
 use Eznix86\Computer\Exceptions\CommandRejected;
 use Eznix86\Computer\Exceptions\ComputerException;
 use Eznix86\Computer\Facades\Computer;
+use Eznix86\Computer\Support\IdleTracker;
 use Eznix86\Computer\Testing\FakeComputer;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\AssertionFailedError;
 
 it('replaces every computer, or only the named keys', function (): void {
@@ -81,3 +86,68 @@ it('dispatches the same events as real drivers', function (): void {
 
     Computer::on()->exec('ls');
 })->throws(CommandRejected::class);
+
+it('answers expected commands using static ExecResult or dynamic Closure', function (): void {
+    $attempt = 0;
+    $fake = Computer::fake();
+    $fake->expect('static', new ExecResult('done', '', 0, 0.25));
+    $fake->expect('retry', function (string $command, ?ExecOptions $options) use (&$attempt): ExecResult {
+        $attempt++;
+
+        return $attempt === 1
+            ? new ExecResult('', 'busy', 1, 0.0)
+            : new ExecResult("ok:{$options?->cwd}", '', 0, 0.0);
+    });
+
+    $computer = Computer::on();
+
+    expect($computer->exec('static')->stdout)->toBe('done')
+        ->and($computer->exec('retry', new ExecOptions(cwd: 'app'))->exitCode)->toBe(1)
+        ->and($computer->exec('retry', new ExecOptions(cwd: 'app'))->stdout)->toBe('ok:app');
+});
+
+it('normalizes paths in assertWritten and asserts not-written and deleted paths', function (): void {
+    $fake = Computer::fake();
+    $computer = Computer::on();
+
+    $computer->write('src/a.txt', 'alpha');
+
+    $fake->assertWritten('./src/a.txt');
+    $fake->assertWritten('src/../src/a.txt', 'alpha');
+    $fake->assertNotWritten('./src/b.txt');
+
+    expect(fn () => $fake->assertNotWritten('./src/a.txt'))->toThrow(AssertionFailedError::class)
+        ->and(fn () => $fake->assertDeleted('src/a.txt'))->toThrow(AssertionFailedError::class);
+
+    $computer->delete('./src/a.txt');
+
+    $fake->assertDeleted('src/a.txt');
+    $fake->assertDeleted('/src/a.txt');
+});
+
+it('forgets idle tracking on stop and destroy', function (): void {
+    config()->set('cache.default', 'array');
+    config()->set('computer.computers.docker.idle_stop', 300);
+    Queue::fake();
+    Computer::fake();
+
+    $computer = Computer::on('docker');
+    $computer->exec('ls');
+
+    expect(IdleTracker::lastUsed('docker', null))->not->toBeNull();
+
+    $computer->stop();
+
+    expect($computer->status())->toBe(Status::Stopped)
+        ->and(IdleTracker::lastUsed('docker', null))->toBeNull();
+
+    $computer->start();
+    $computer->exec('ls');
+
+    expect(IdleTracker::lastUsed('docker', null))->not->toBeNull();
+
+    $computer->destroy();
+
+    expect($computer->status())->toBe(Status::Missing)
+        ->and(IdleTracker::lastUsed('docker', null))->toBeNull();
+});

@@ -14,10 +14,16 @@
     beStrictAboutOutputDuringTests="true"
     cacheDirectory=".phpunit.cache"
     backupStaticProperties="false"
+    defaultTestSuite="Default"
 >
     <testsuites>
-        <testsuite name="Eznix86 Test Suite">
-            <directory>tests</directory>
+        <testsuite name="Default">
+            <file>tests/ArchTest.php</file>
+            <directory>tests/Unit</directory>
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <testsuite name="Integration">
+            <directory>tests/Integration</directory>
         </testsuite>
     </testsuites>
     <logging>

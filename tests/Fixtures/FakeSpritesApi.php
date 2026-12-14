@@ -5,6 +5,7 @@ namespace Eznix86\Computer\Tests\Fixtures;
 use Closure;
 use Eznix86\Computer\Data\ProcessResult;
 use Eznix86\Computer\Drivers\SpritesComputer;
+use Eznix86\Computer\Support\Script;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -17,7 +18,11 @@ class FakeSpritesApi
 
     public bool $execConnectionDrops = false;
 
+    public ?string $execConnectionError = null;
+
     public ?int $failWith = null;
+
+    public ?string $failBody = null;
 
     public int $lingerPolls = 0;
 
@@ -73,7 +78,7 @@ class FakeSpritesApi
         }
 
         if ($this->failWith !== null) {
-            return Http::response(['error' => 'failed'], $this->failWith);
+            return Http::response($this->failBody ?? ['error' => 'failed'], $this->failWith);
         }
 
         if ($path === '/v1/sprites') {
@@ -169,6 +174,10 @@ class FakeSpritesApi
      */
     private function exec(string $name, array $query): mixed
     {
+        if ($this->execConnectionError !== null) {
+            return Http::failedConnection($this->execConnectionError);
+        }
+
         if ($this->execConnectionDrops) {
             return Http::failedConnection('Operation timed out');
         }
@@ -176,7 +185,7 @@ class FakeSpritesApi
         $this->sprites[$name]['status'] = 'running';
         $argv = $query['cmd'];
 
-        if (($argv[2] ?? null) !== SpritesComputer::WRAPPER) {
+        if (($argv[2] ?? null) !== Script::contents('sprites-wrapper')) {
             return Http::response('', 200);
         }
 
